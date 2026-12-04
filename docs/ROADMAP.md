@@ -1,0 +1,43 @@
+# Roadmap
+
+Кожен пункт — окрема гілка і PR. Критерій готовності вказаний після «✔».
+
+## Фаза 0 — старт (готово в цьому архіві)
+- [x] Ядро розрахунків `pricing.py` + тести з контрольними числами ✔ `pytest -q` зелений
+- [x] Вердикт і правила відбору `strategy.py` ✔ тест `test_verdicts`
+- [x] Парсери Gamma і Kalshi на синтетичних фікстурах
+- [x] SQLite-схема, Telegram-форматер, CLI `calc / eval / scan`
+
+## Фаза 1 — робочий сканер (1–2 тижні)
+- [x] 1.1 Зібрати реальні фікстури (`scripts/capture_fixtures.py`) і підігнати парсери ✔ тести на реальних JSON
+- [x] 1.2 Ретраї/бекоф/ліміт 5 rps у колекторах ✔ тест з mock 429
+- [x] 1.3 Kalshi: знайти серії матчів для CFP, AO, NBA Cup; заповнити `kalshi_match_series` ✔ `/add-tournament` проходить
+- [x] 1.4 Колектор Polymarket US (дартс) або позначити неможливим ✔ рішення в docs — неможливо, див. `docs/POLYMARKET_US.md`
+- [x] 1.5 Глибина стакану: максимальний бюджет NO з прослизанням ≤ 1¢ (CLOB `/book`) ✔ колонка `max_budget` — хелпери `max_no_budget` / `yes_ask_depth`; колонку в scan підключає координатор
+- [x] 1.6 Знімки цін у `price_snapshots` кожні 15 хв для турнірів у вікні ≤ 7 днів ✔ APScheduler job — `storage.save_snapshot` + upsert турнірів/учасників/ринків, `scheduler.build_scheduler` (щоденний скан + знімки кожні 15 хв), `scheduler.tournaments_in_window` (поля `starts_at`/`ends_at` у конфігу + відкриті позиції); підключення в CLI — окремо
+- [x] 1.7 Синхронізація аркуша «Сканер» у Google Sheet (gspread, service account) ✔ рядки перезаписуються, інші аркуші не змінені — `sheets.sync_scanner` / `sheets.append_positions`, захист `ALLOWED_TABS`, тест на фейковому клієнті; env `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHEET_ID`
+- [x] 1.8 Telegram: сповіщення лише при зміні вердикту ✔ немає дублів за 24 год — `notify.should_alert` / `record_alert`, таблиця `alerts`; у повідомленні опційно макс. бюджет, EV/день, URL
+- [ ] 1.9 Розгортання: VPS (Linux, systemd/cron) або Windows Task Scheduler ✔ працює 3 дні без втручання — **підготовлено**: `deploy/systemd/hedge-scanner.service`, `deploy/windows/register_task.ps1`, `docs/DEPLOY.md`; 3 дні роботи ще не перевірено
+
+## Фаза 2 — незалежна p
+- [x] 2.1 Модель сітки: хто з ким і коли, n для кожного учасника автоматично ✔ `model/bracket.py`, тести CFP-12 з bye (n=3/4), 128 → 7, 8 → 3, n падає після вибувань
+- [x] 2.2 p = добуток реальних цін матчів (де вже виставлені) × модель для решти ✔ `model/estimate.py::estimate_p` (наступний матч — devig Kalshi mid_a/(mid_a+mid_b), решта — BT), джерела `matches+model` / `bt_model`
+- [x] 2.3 Bradley–Terry/Elo, підігнана під ціни Kalshi; Монте-Карло сітки (numpy) ✔ p збігається з devig-Kalshi ±2 п.п. на історії — перевірено лише на одному знімку (`real_kalshi_nbacup.json`, 8 команд, порядок сітки припущено за лістингом: похибка < 1e-6) і синтетиці; точна DP = MC в межах 3σ (numpy опційно). Перевірка на історії кількох турнірів — разом із 3.1
+- [x] 2.4 vᵢ від реальної ціни і спреду матчу замість константи 0.026 ✔ `pricing.match_overhead_from_quote` = (ask+fee)/mid − 1, `pricing.path_overheads` (котирування де є, інакше `match_overhead(fair)`); підключення до `strategy.evaluate` — окремо
+- [x] 2.5 Ранжування за EV на день блокування коштів ✔ `model/ranking.py`: `days_locked`, `ev_per_day` (підлога 1 день), `rank_key` (EV/день спадно, None в кінці)
+
+## Фаза 3 — бектест (без нього стратегія — гіпотеза)
+- [x] 3.1 Історія цін PM (`/prices-history`) і Kalshi (candlesticks) для 10+ турнірів 2024–2026 ✔ 12 турнірів 2025–26 (CFP, NBA Cup, NCAA M/W, 8 слемів) у `data/history/*.json` (232 KB), `scripts/build_history.py`, `backtest/history.py`; Kalshi-архів до 2026-10-04 — через `/historical/*`; чого бракує — поле `missing`
+- [x] 3.2 Симуляція входу за правилами, без look-ahead ✔ звіт: кількість сигналів, hit rate, середній ROI, просадка — `backtest/simulate.py` (рішення лише по зрізу даних ≤ t, тест на синтетиці), реальні ask матчів переможця, fallback з прапорцем; devig лише по двосторонніх котируваннях Kalshi, блекаут ±матч
+- [x] 3.3 Чутливість до порогу 5%, v, n ✔ `python -m hedge_scanner.backtest` (сітка 5×3×4), висновки в `docs/BACKTEST.md`: переваги не виявлено, жодна комбінація не дає додатного P&L
+
+## Фаза 4 — журнал позицій і напівавтомат (лише за окремим рішенням)
+- [x] 4.1 Ручне внесення позиції через Telegram-бот, стан і нагадування про перекат — `positions.py` (стан-машина, `position_events`), `telegram_bot.py` (`handle_command`, long-poll лише для TELEGRAM_CHAT_ID), `positions.reminder_text`; підключення CLI `position`/`bot` і розсилки нагадувань — окремо
+- [x] 4.2 P&L «закрити зараз» у реальному часі — `positions.pnl_close_now` = банк + B × NO bid − B, `/status ID NO_bid`; автопідстановка живого NO bid — разом із CLI
+- [ ] 4.3 (опційно) кнопка «поставити наступний матч» з підтвердженням — потребує торгового ключа Kalshi і перевірки доступу з України
+
+## Фаза 5 — візуалізація та історія коефіцієнтів
+- [x] 5.1 Локальний веб-дашборд (лише читання): вкладки Сканер / Історія / Матчі / Позиції / Аналіз, експорт у статичний HTML — `dashboard/`, `python -m hedge_scanner dashboard --open`
+- [x] 5.2 Історія коефіцієнтів для вибраних подій: `watch add`, збір у `run`/`snapshot`/`history collect`, результати `settle` — `history.py`, `docs/HISTORY.md`
+- [x] 5.3 Аналіз пост-фактум і калібрування (фактичні v по кошиках ціни, зсув p, Brier) — `analysis.py`, `calibration.py`; застосування в скані лише за `use_calibration: true`
+- [ ] 5.4 Увімкнути калібрування після ≥ 30 закритих матчів у кожному кошику на живих даних

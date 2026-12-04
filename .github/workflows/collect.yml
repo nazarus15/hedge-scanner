@@ -1,0 +1,101 @@
+# Hourly odds collection + public read-only dashboard on GitHub Pages.
+# Runs on GitHub's servers (US): Polymarket and Kalshi public APIs are reachable without VPN.
+# The tool never places orders; secrets (optional Telegram alerts) live in repository secrets.
+name: collect
+
+on:
+  schedule:
+    - cron: "17 * * * *"      # every hour at :17 UTC (GitHub may start it 5–30 min late)
+  workflow_dispatch:          # "Run workflow" button for a manual run
+
+permissions:
+  contents: write             # force-push the database to the `data` branch
+  pages: write
+  id-token: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+env:
+  # Tournaments whose full odds history is collected (names as in config/tournaments.yaml), one per line
+  WATCH: |
+    CFP 2026
+    NBA Cup 2026
+  SETTLE_HOUR_UTC: "06"       # results of finished markets are fetched once a day
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -e .
+
+      - name: Restore database (branch `data`)
+        run: |
+          mkdir -p data site
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth 1 origin data
+            git show FETCH_HEAD:scanner.db > data/scanner.db
+            echo "restored $(stat -c %s data/scanner.db) bytes"
+          else
+            echo "no data branch yet: starting a new database"
+          fi
+
+      - name: Collect
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          while IFS= read -r t; do
+            [ -n "$t" ] && python -m hedge_scanner watch add "$t"
+          done <<< "$WATCH"
+          python -m hedge_scanner scan --notify || echo "::warning::scan failed"
+          python -m hedge_scanner snapshot --notify || echo "::warning::snapshot failed"
+          if [ "$(date -u +%H)" = "$SETTLE_HOUR_UTC" ]; then
+            python -m hedge_scanner settle || echo "::warning::settle failed"
+          fi
+
+      - name: Save database (branch `data`, one commit, force-pushed)
+        if: ${{ !cancelled() && hashFiles('data/scanner.db') != '' }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          tmp=$(mktemp -d)
+          cp data/scanner.db "$tmp/"
+          cd "$tmp"
+          git init -q -b data
+          git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" \
+            add scanner.db
+          git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" \
+            commit -qm "data $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+
+      - name: Build page
+        if: ${{ !cancelled() && hashFiles('data/scanner.db') != '' }}
+        run: |
+          python -m hedge_scanner dashboard --export site/index.html
+          touch site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        if: ${{ !cancelled() && hashFiles('site/index.html') != '' }}
+        with:
+          path: site
+
+  deploy:
+    needs: collect
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

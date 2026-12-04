@@ -1,0 +1,11 @@
+{
+  "cursor": "",
+  "markets": [
+    {"ticker": "KXNCAAF-26-UGA", "event_ticker": "KXNCAAF-26", "series_ticker": "KXNCAAF", "status": "active",
+     "yes_sub_title": "Georgia", "yes_bid": 15, "yes_ask": 16, "last_price": 16, "close_time": "2027-01-20T00:00:00Z"},
+    {"ticker": "KXNCAAF-26-OSU", "event_ticker": "KXNCAAF-26", "series_ticker": "KXNCAAF", "status": "active",
+     "yes_sub_title": "Ohio State", "yes_bid_dollars": "0.2800", "yes_ask_dollars": "0.2900"},
+    {"ticker": "KXNCAAF-26-TEX", "event_ticker": "KXNCAAF-26", "series_ticker": "KXNCAAF", "status": "settled",
+     "yes_sub_title": "Texas", "yes_bid": 0, "yes_ask": 1}
+  ]
+}

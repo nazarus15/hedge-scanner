@@ -1,0 +1,46 @@
+[
+ {
+  "id": "63266",
+  "slug": "nba-cup-winner-164",
+  "title": "NBA Cup Winner",
+  "closed": true,
+  "markets": [
+   {
+    "id": "643409",
+    "question": "Will the Atlanta Hawks win the NBA Cup?",
+    "conditionId": "0xd842618ea7af960d5502c0a8e362e773ef79222dcae650314b41d1ded9cd2d22",
+    "outcomePrices": "[\"0\", \"1\"]",
+    "active": true,
+    "closed": true,
+    "closedTime": "2025-11-27 05:58:07+00",
+    "groupItemTitle": "Atlanta Hawks",
+    "umaResolutionStatus": "resolved",
+    "clobTokenIds": "[\"8781718783843895132724233377643590145345161623869008691688319501143271627633\", \"41068674433518091288293903992355517407636039886601517030846506580594921807866\"]"
+   },
+   {
+    "id": "643428",
+    "question": "Will the New York Knicks win the NBA Cup?",
+    "conditionId": "0xd94da0632b889725bb3cfba14b4146323a1b0676821c52cb7776585006f3cb76",
+    "outcomePrices": "[\"1\", \"0\"]",
+    "active": true,
+    "closed": true,
+    "closedTime": "2025-12-17 08:05:40+00",
+    "groupItemTitle": "New York Knicks",
+    "umaResolutionStatus": "resolved",
+    "clobTokenIds": "[\"24653756493502625502662757029916209182032688929026838752811079106198780322981\", \"109492012873309465794477349499375109149254363410736701755723917066445117209514\"]"
+   },
+   {
+    "id": "643435",
+    "question": "Will the San Antonio Spurs win the NBA Cup?",
+    "conditionId": "0x6b46d829f06ce14a4699c0736b9d61adce76c972b5d6e02081d76d8b0386b90b",
+    "outcomePrices": "[\"0\", \"1\"]",
+    "active": true,
+    "closed": true,
+    "closedTime": "2025-12-17 08:07:38+00",
+    "groupItemTitle": "San Antonio Spurs",
+    "umaResolutionStatus": "resolved",
+    "clobTokenIds": "[\"5713933145298089317192957698769188518146987438658966877622632125628598876528\", \"43645096000282093272695393270679350767504425873929655796063809208268874047845\"]"
+   }
+  ]
+ }
+]

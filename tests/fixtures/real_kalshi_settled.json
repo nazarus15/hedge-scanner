@@ -1,0 +1,64 @@
+{
+ "_note": "captured 2026-12-04; trimmed. historical = GET /historical/markets/{ticker}; live_settled = GET /markets/{ticker} shape",
+ "historical": {
+  "market": {
+   "close_time": "2026-01-02T00:14:38.420961Z",
+   "event_ticker": "KXNCAAFGAME-26JAN01ALAIND",
+   "expected_expiration_time": "2026-01-02T00:00:00Z",
+   "last_price_dollars": "0.9900",
+   "market_type": "binary",
+   "no_sub_title": "Indiana",
+   "result": "yes",
+   "settlement_ts": "2026-01-02T00:20:46.207975Z",
+   "settlement_value_dollars": "1.0000",
+   "status": "finalized",
+   "ticker": "KXNCAAFGAME-26JAN01ALAIND-IND",
+   "title": "Alabama at Indiana Winner?",
+   "yes_ask_dollars": "1.0000",
+   "yes_bid_dollars": "0.0000",
+   "yes_sub_title": "Indiana"
+  }
+ },
+ "live_settled": [
+  {
+   "market": {
+    "close_time": "2026-12-04T05:31:50Z",
+    "event_ticker": "KXNBAGAME-26DEC03UTAPOR",
+    "expected_expiration_time": "2026-12-04T06:00:00Z",
+    "last_price_dollars": "0.0100",
+    "market_type": "binary",
+    "no_sub_title": "Utah",
+    "occurrence_datetime": "2026-12-04T06:00:00Z",
+    "result": "no",
+    "settlement_ts": "2026-12-04T05:35:49.403892Z",
+    "settlement_value_dollars": "0.0000",
+    "status": "finalized",
+    "ticker": "KXNBAGAME-26DEC03UTAPOR-UTA",
+    "title": "Utah wins",
+    "yes_ask_dollars": "1.0000",
+    "yes_bid_dollars": "0.0000",
+    "yes_sub_title": "Utah"
+   }
+  },
+  {
+   "market": {
+    "close_time": "2026-12-04T05:31:50Z",
+    "event_ticker": "KXNBAGAME-26DEC03UTAPOR",
+    "expected_expiration_time": "2026-12-04T06:00:00Z",
+    "last_price_dollars": "0.9900",
+    "market_type": "binary",
+    "no_sub_title": "Portland",
+    "occurrence_datetime": "2026-12-04T06:00:00Z",
+    "result": "yes",
+    "settlement_ts": "2026-12-04T05:35:49.403892Z",
+    "settlement_value_dollars": "1.0000",
+    "status": "finalized",
+    "ticker": "KXNBAGAME-26DEC03UTAPOR-POR",
+    "title": "Portland wins",
+    "yes_ask_dollars": "1.0000",
+    "yes_bid_dollars": "0.0000",
+    "yes_sub_title": "Portland"
+   }
+  }
+ ]
+}

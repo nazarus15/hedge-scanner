@@ -1,0 +1,28 @@
+# hedge-scanner: long-running scheduler (daily full scan + snapshots every 15 min).
+# Read-only market scanner: it never places orders.
+# Install: see docs/DEPLOY.md. Assumes the repo at /opt/hedge-scanner, venv in .venv, user "hedge".
+[Unit]
+Description=hedge-scanner (read-only tournament scanner, scheduler)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=hedge
+Group=hedge
+WorkingDirectory=/opt/hedge-scanner
+# Secrets (TELEGRAM_*, GOOGLE_*) live only in this file, chmod 600, never in git.
+EnvironmentFile=/opt/hedge-scanner/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/hedge-scanner/.venv/bin/python -m hedge_scanner run
+Restart=on-failure
+RestartSec=60
+# Hardening: the process only needs to write data/ (SQLite).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/hedge-scanner/data
+
+[Install]
+WantedBy=multi-user.target

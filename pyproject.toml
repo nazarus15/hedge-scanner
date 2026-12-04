@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hedge-scanner"
+version = "0.1.0"
+description = "Scanner/tracker: Polymarket tournament NO + Kalshi match roll-over"
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.27",
+  "pyyaml>=6",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+model = ["numpy>=2", "scipy>=1.13"]
+backtest = ["pandas>=2.2"]
+sched = ["apscheduler>=3.10"]
+sheets = ["gspread>=6"]
+
+[project.scripts]
+hedge-scanner = "hedge_scanner.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"hedge_scanner.dashboard" = ["static/*.html", "static/*.js", "static/*.css"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "PL"]
+ignore = ["PLR0913", "PLR2004"]

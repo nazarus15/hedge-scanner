@@ -1,0 +1,14 @@
+{
+  "id": "synthetic-1",
+  "title": "College Football Champion 2026",
+  "slug": "ncaa-football-2026-national-champion",
+  "endDate": "2027-01-20T00:00:00Z",
+  "markets": [
+    {"id": "1", "question": "Will Georgia win the 2026 CFP National Championship?", "groupItemTitle": "Georgia",
+     "bestBid": "0.199", "bestAsk": "0.201", "lastTradePrice": "0.2", "liquidity": "152000", "active": true, "closed": false},
+    {"id": "2", "question": "Will Miami win the 2026 CFP National Championship?", "groupItemTitle": "Miami",
+     "bestBid": 0.129, "bestAsk": 0.133, "outcomePrices": "[\"0.13\", \"0.87\"]", "active": true, "closed": false},
+    {"id": "3", "question": "Will Texas win the 2026 CFP National Championship?", "groupItemTitle": "Texas",
+     "bestBid": "0.001", "bestAsk": "0.002", "active": true, "closed": true}
+  ]
+}

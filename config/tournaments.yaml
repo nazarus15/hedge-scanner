@@ -1,0 +1,71 @@
+# Турніри для сканування.
+# matches_left / participants.*.p_manual — ручні значення (мають пріоритет).
+# bracket: список слотів сітки (степінь 2, "BYE" для вільних) з назвами як на Kalshi —
+#   тоді n і p рахує model/ (Bradley–Terry під ціни Kalshi + ціна найближчого матчу).
+# starts_at / ends_at: дати етапу на вибування. starts_at потрібна, щоб матчі Kalshi до старту
+#   (фінали конференцій, регулярний сезон) не вважались матчами турніру; ends_at — дні блокування
+#   коштів і вікно знімків (scheduler.tournaments_in_window). Дати з позначкою «орієнтовно» звірити.
+# Правило: тільки формат на вибування, p >= 15%, n <= 7, однакові правила розрахунку на обох майданчиках.
+
+tournaments:
+  - name: "CFP 2026"
+    sport: american_football
+    format: knockout
+    pm_slug: ncaa-football-2026-national-champion
+    kalshi_outright_series: KXNCAAF
+    kalshi_match_series: KXNCAAFGAME # перевірено 2026-12-03
+    matches_left: 4                  # 3 якщо у фаворита bye; сітка 6.12
+    starts_at: 2026-12-18            # перший раунд CFP — орієнтовно, звірити після 6.12
+    ends_at: 2027-01-25              # фінал; KXNCAAF expected_expiration 2027-01-26 04:00Z
+    same_settlement_rules: true
+    aliases:                         # PM -> Kalshi; решту зіставляє matching.py (Texas ≠ Texas Tech)
+      "Ohio State Buckeyes": ["Ohio State", "Ohio St."]
+      "Miami Hurricanes": ["Miami (FL)"]
+    participants:
+      Georgia: { matches_left: 3 }
+
+  - name: "NBA Cup 2026"
+    sport: basketball
+    format: knockout
+    pm_slug: nba-2026-nba-cup-winner
+    kalshi_outright_series: KXNBACUP
+    kalshi_match_series: KXNBAGAME
+    matches_left: 3
+    starts_at: 2026-12-08            # чвертьфінали — орієнтовно; KXNBAGAME містить і регулярні матчі,
+    ends_at: 2026-12-20              #   тому краще задати bracket з 8 команд (назви як на Kalshi)
+    aliases:                         # Kalshi матчі пишуть "Los Angeles C" / "Los Angeles L"
+      "Los Angeles Clippers": ["Los Angeles C", "LA Clippers"]
+      "Los Angeles Lakers": ["Los Angeles L", "LA Lakers"]
+    enabled: true
+
+  - name: "PDC World Championship 2027"
+    sport: darts
+    format: knockout
+    pm_slug: null                    # лише Polymarket US: polymarket.us/event/pdc-worldchamp-2027-01-03-w
+    kalshi_outright_series: KXPDCDARTS
+    kalshi_match_series: KXDARTSMATCH
+    matches_left: 7
+    enabled: false                   # Polymarket US недоступний (docs/POLYMARKET_US.md); KXPDCDARTS лише як p
+
+  - name: "Australian Open 2027 (men)"
+    sport: tennis
+    format: knockout
+    pm_slug: 2027-mens-australian-open-winner
+    kalshi_outright_series: KXAOMEN
+    kalshi_match_series: KXATPMATCH  # матчі в окремій серії; до жеребкування відкритих ринків немає
+    matches_left: 7
+    starts_at: 2027-01-17            # орієнтовно
+    ends_at: 2027-01-31
+    aliases:
+      "Carlos Alcaraz": ["Alcaraz", "C. Alcaraz"]
+      "Jannik Sinner": ["Sinner", "J. Sinner"]
+
+  - name: "Australian Open 2027 (women)"
+    sport: tennis
+    format: knockout
+    pm_slug: 2027-womens-australian-open-winner
+    kalshi_outright_series: KXAOWOMEN
+    kalshi_match_series: KXWTAMATCH  # до жеребкування відкритих ринків немає
+    matches_left: 7
+    starts_at: 2027-01-17            # орієнтовно
+    ends_at: 2027-01-30

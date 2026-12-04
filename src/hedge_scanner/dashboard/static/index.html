@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hedge-scanner · дашборд</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">hedge-scanner <span class="muted">· дашборд (лише читання)</span></div>
+  <div class="stamps" id="stamps"></div>
+</header>
+<nav class="tabs" role="tablist" id="tabs">
+  <button role="tab" data-tab="scanner">Сканер</button>
+  <button role="tab" data-tab="history">Історія</button>
+  <button role="tab" data-tab="matches">Матчі</button>
+  <button role="tab" data-tab="positions">Позиції</button>
+  <button role="tab" data-tab="analysis">Аналіз</button>
+</nav>
+<main id="view" aria-live="polite"></main>
+<div class="tooltip" id="tooltip" hidden></div>
+<footer class="foot">Скринінг, не торговий сигнал. Рішення і виконання — вручну.</footer>
+<script src="app.js"></script>
+</body>
+</html>

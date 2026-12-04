@@ -1,0 +1,9 @@
+{
+  "cursor": "",
+  "markets": [
+    {"ticker": "KXNCAAFGAME-27JAN01UGAOSU-UGA", "event_ticker": "KXNCAAFGAME-27JAN01UGAOSU", "status": "active",
+     "yes_sub_title": "Georgia", "yes_bid": 54, "yes_ask": 55},
+    {"ticker": "KXNCAAFGAME-27JAN01UGAOSU-OSU", "event_ticker": "KXNCAAFGAME-27JAN01UGAOSU", "status": "active",
+     "yes_sub_title": "Ohio State", "yes_bid": 45, "yes_ask": 46}
+  ]
+}
