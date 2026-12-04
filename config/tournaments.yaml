@@ -9,7 +9,7 @@
 # execution: taker | maker — як рахувати ставки на матчі (maker: ліміт за bid, заповнення не гарантоване).
 #   Можна задати і в окремому турнірі. За замовчуванням taker.
 
-execution: taker
+execution: maker
 
 tournaments:
   - name: "CFP 2026"
