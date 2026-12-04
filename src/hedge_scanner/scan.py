@@ -25,7 +25,7 @@ from .model.ranking import days_locked, ev_per_day, rank_key
 from .model.ratings import fit_to_title_targets
 from .models import MatchMarket, OutrightMarket, Signal
 from .pricing import check_execution, devig, match_overhead_for, quote_overhead
-from .strategy import MIN_P, Candidate, default_v, evaluate
+from .strategy import MIN_P, Candidate, default_v, evaluate, green_roi
 
 if TYPE_CHECKING:
     from .calibration import Calibration
@@ -299,13 +299,15 @@ def evaluate_tournament(t: dict, data: TournamentData, *, now: datetime | None =
             same_settlement_rules=t.get("same_settlement_rules", True),
             p_model=p_model, p_model_source=source, overheads=overheads,
         )
-        signals.append(_finalize(evaluate(cand, default_v(execution)), row, notes, now=now,
-                                 depth_fn=depth_fn, budget=budget, _ends_at=_parse_date(t.get("ends_at"))))
+        sig = evaluate(cand, default_v(execution), green_roi(execution))
+        signals.append(_finalize(sig, row, notes, now=now, depth_fn=depth_fn, budget=budget,
+                                 _ends_at=_parse_date(t.get("ends_at"))))
     signals += arbitrage_signals(t, data, now=now)
     return sorted(signals, key=rank_key)
 
 
-MAKER_NOTE = "виконання: мейкер (лімітні ордери Kalshi за bid, заповнення до матчу не гарантоване)"
+MAKER_NOTE = ("виконання: мейкер (лімітні ордери Kalshi за bid, заповнення до матчу не гарантоване); "
+              "🟢 лише при ROI_win > 10 %")
 ARB_VERDICT = "💰 Арбітраж"
 
 

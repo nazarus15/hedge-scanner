@@ -20,12 +20,17 @@ DEFAULT_V_MAKER = 0.005    # maker fee 0.0175·(1−P) at P≈0.7, no spread cro
 MIN_P = 0.15               # ignore long shots
 MAX_MATCHES = 7
 GREEN_ROI = 0.05
+GREEN_ROI_MAKER = 0.10   # maker: cheaper v unlocks thin-edge signals that lost in the backtest
 KNOCKOUT_FORMATS = {"knockout", "playoff", "bracket"}
 GROUP_FORMATS = {"groups", "group", "round_robin", "round-robin", "swiss", "league"}
 
 
 def default_v(execution: str = "taker") -> float:
     return DEFAULT_V_MAKER if execution == "maker" else DEFAULT_V
+
+
+def green_roi(execution: str = "taker") -> float:
+    return GREEN_ROI_MAKER if execution == "maker" else GREEN_ROI
 
 
 @dataclass
@@ -74,7 +79,7 @@ def rejection_reasons(c: Candidate, p: float | None) -> list[str]:
     return r
 
 
-def evaluate(c: Candidate, v: float = DEFAULT_V) -> Signal:
+def evaluate(c: Candidate, v: float = DEFAULT_V, green: float = GREEN_ROI) -> Signal:
     p, src = pick_p(c)
     overheads = c.overheads if c.overheads and len(c.overheads) == c.matches_left else [v] * c.matches_left
     required = required_overvaluation(overheads)
@@ -89,7 +94,7 @@ def evaluate(c: Candidate, v: float = DEFAULT_V) -> Signal:
     ev = expected_value(c.yes_pm_bid, p, overheads)
     if notes:
         verdict = "⛔ Не підходить"
-    elif roi > GREEN_ROI:
+    elif roi > green:
         verdict = "🟢 Кандидат"
     elif roi > 0:
         verdict = "🟡 На межі"

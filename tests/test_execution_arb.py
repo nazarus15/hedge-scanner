@@ -10,7 +10,7 @@ from hedge_scanner.models import OutrightMarket, Quote, Venue
 from hedge_scanner.notify import format_signal
 from hedge_scanner.pricing import bet_cost, check_execution, match_overhead_for, quote_overhead
 from hedge_scanner.scan import MAKER_NOTE, TournamentData, evaluate_tournament, execution_for
-from hedge_scanner.strategy import DEFAULT_V, DEFAULT_V_MAKER, Candidate, default_v, evaluate
+from hedge_scanner.strategy import DEFAULT_V, DEFAULT_V_MAKER, Candidate, default_v, evaluate, green_roi
 
 NOW = datetime(2026, 12, 4, tzinfo=UTC)
 
@@ -67,6 +67,7 @@ def test_scan_maker_mode_and_arbitrage_signal():
     assert st["Alpha"].roi_if_wins == pytest.approx(0.25 / (0.2 * 1.026 ** 3) - 1)
     assert sm["Alpha"].roi_if_wins == pytest.approx(0.25 / (0.2 * 1.005 ** 3) - 1)
     assert MAKER_NOTE in sm["Alpha"].notes and MAKER_NOTE not in st["Alpha"].notes
+    assert sm["Alpha"].verdict == "🟢 Кандидат"                     # +23.1 % > 10 %
     arbs = {s.participant: s for s in taker if s.p_source == "arbitrage"}
     assert {s.verdict for s in arbs.values()} == {"💰 Арбітраж"}
     assert arbs["Alpha"].roi_if_wins == pytest.approx(1 / 0.971613 - 1)
@@ -77,6 +78,18 @@ def test_scan_maker_mode_and_arbitrage_signal():
     assert "Арбітраж" in format_signal(arbs["Alpha"])
     with pytest.raises(ValueError):
         evaluate_tournament(T, _data(), now=NOW, execution="fast")
+
+
+def test_maker_needs_ten_percent_for_green():
+    # YES .23, p .2, 3 matches: maker ROI = .23/(.2·1.005³) − 1 = +13.3 %, at YES .22 = +8.4 %
+    c = Candidate("T", "A", "knockout", 3, 0.23, p_kalshi=0.2)
+    assert evaluate(c, DEFAULT_V_MAKER, green_roi("maker")).verdict == "🟢 Кандидат"
+    c.yes_pm_bid = 0.22
+    s = evaluate(c, DEFAULT_V_MAKER, green_roi("maker"))
+    assert s.roi_if_wins == pytest.approx(0.22 / (0.2 * 1.005 ** 3) - 1)
+    assert s.verdict == "🟡 На межі"                                  # 🟢 under the taker 5 % rule
+    assert evaluate(c, DEFAULT_V_MAKER).verdict == "🟢 Кандидат"
+    assert green_roi() == 0.05 and green_roi("maker") == 0.10
 
 
 def test_execution_from_config():

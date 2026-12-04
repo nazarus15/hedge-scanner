@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from ..pricing import EXECUTIONS
-from ..strategy import default_v
+from ..strategy import default_v, green_roi
 from .history import load_all
 from .simulate import Params, run, sensitivity_grid, summary
 
@@ -32,7 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-grid", action="store_true")
     ap.add_argument("--devig", choices=["two-sided", "all-mids"], default="two-sided",
                     help="Kalshi field denominator: two-sided quotes only, or all mids incl. bare asks")
-    ap.add_argument("--threshold", type=float, default=Params.threshold, help="min ROI_win to enter")
+    ap.add_argument("--threshold", type=float, default=None,
+                    help="min ROI_win to enter (default: 5 %% taker / 10 %% maker)")
     ap.add_argument("--v", type=float, default=None,
                     help="overhead per match for the prediction (default: 0.026 taker / 0.005 maker)")
     ap.add_argument("--execution", choices=EXECUTIONS, default="taker",
@@ -52,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{len(ds['winner_matches']):>5} {ds['expected_matches']:>3}  {'; '.join(ds['missing'])[:90]}")
 
     v = a.v if a.v is not None else default_v(a.execution)
-    prm = Params(threshold=a.threshold, v=v, max_n=a.max_n, budget=a.budget, pm_fee=a.pm_fee,
+    threshold = a.threshold if a.threshold is not None else green_roi(a.execution)
+    prm = Params(threshold=threshold, v=v, max_n=a.max_n, budget=a.budget, pm_fee=a.pm_fee,
                  execution=a.execution, field_key=field_key, pm_half_spread=a.half_spread)
     if a.no_blackout:
         prm = replace(prm, blackout_before=0, blackout_after=0)
