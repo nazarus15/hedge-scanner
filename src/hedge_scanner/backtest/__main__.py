@@ -10,6 +10,8 @@ import argparse
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from ..pricing import EXECUTIONS
+from ..strategy import default_v
 from .history import load_all
 from .simulate import Params, run, sensitivity_grid, summary
 
@@ -31,7 +33,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--devig", choices=["two-sided", "all-mids"], default="two-sided",
                     help="Kalshi field denominator: two-sided quotes only, or all mids incl. bare asks")
     ap.add_argument("--threshold", type=float, default=Params.threshold, help="min ROI_win to enter")
-    ap.add_argument("--v", type=float, default=Params.v, help="overhead per match for the prediction")
+    ap.add_argument("--v", type=float, default=None,
+                    help="overhead per match for the prediction (default: 0.026 taker / 0.005 maker)")
+    ap.add_argument("--execution", choices=EXECUTIONS, default="taker",
+                    help="match bets: taker = ask + fee; maker = filled at the bid + maker fee (optimistic)")
     ap.add_argument("--max-n", type=int, default=Params.max_n)
     ap.add_argument("--half-spread", type=float, default=0.005, help="PM YES bid = history price - this")
     ap.add_argument("--no-blackout", action="store_true",
@@ -46,13 +51,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{ds['key']:16} {str(ds['winner']['kalshi']):24} {len(ds['participants']):>4} "
               f"{len(ds['winner_matches']):>5} {ds['expected_matches']:>3}  {'; '.join(ds['missing'])[:90]}")
 
-    prm = Params(threshold=a.threshold, v=a.v, max_n=a.max_n, budget=a.budget, pm_fee=a.pm_fee,
-                 field_key=field_key, pm_half_spread=a.half_spread)
+    v = a.v if a.v is not None else default_v(a.execution)
+    prm = Params(threshold=a.threshold, v=v, max_n=a.max_n, budget=a.budget, pm_fee=a.pm_fee,
+                 execution=a.execution, field_key=field_key, pm_half_spread=a.half_spread)
     if a.no_blackout:
         prm = replace(prm, blackout_before=0, blackout_after=0)
     trades = run(datasets, prm)
     print(f"\nTrades (threshold {prm.threshold:.1%}, v {prm.v}, max n {prm.max_n}, B {prm.budget:.0f}, "
-          f"PM fee {prm.pm_fee:.1%}, devig {a.devig}, PM half spread {prm.pm_half_spread}, "
+          f"PM fee {prm.pm_fee:.1%}, {prm.execution}, devig {a.devig}, PM half spread {prm.pm_half_spread}, "
           f"blackout -{prm.blackout_before // 3600}h/+{prm.blackout_after // 3600}h)")
     print(f"{'tournament':16} {'participant':24} {'entry (UTC)':16} {'YES':>6} {'p':>6} {'n':>2} "
           f"{'ROIpred':>8} {'won':>3} {'P&L':>9}  flags")

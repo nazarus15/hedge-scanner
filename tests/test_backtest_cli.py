@@ -10,7 +10,7 @@ DATA = Path(__file__).resolve().parent.parent / "data" / "history"
 def test_cli_prints_report_and_grid(capsys):
     assert main(["--data", str(DATA)]) == 0
     out = capsys.readouterr().out
-    assert "Datasets: 12" in out
+    assert "Datasets: 17" in out
     assert "Summary" in out and "signals" in out
     assert "Sensitivity" in out
     # 5 thresholds x 3 v x 4 max n rows

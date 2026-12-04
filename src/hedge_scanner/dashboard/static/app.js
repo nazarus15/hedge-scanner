@@ -60,7 +60,7 @@ function when(ts, withYear = false) {
 }
 function verdictClass(v) {
   if (!v) return "";
-  if (v.startsWith("🟢")) return "good";
+  if (v.startsWith("🟢") || v.startsWith("💰")) return "good";
   if (v.startsWith("🟡")) return "warn";
   if (v.startsWith("🔴") || v.startsWith("⛔")) return "crit";
   return "";

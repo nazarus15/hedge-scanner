@@ -47,8 +47,13 @@ def _data():
 T = {"name": "T", "format": "knockout", "matches_left": 3}
 
 
+def _strategy(signals):
+    """Strategy verdicts only: Alpha PM .25 vs Kalshi ask .21 is also an outright arbitrage signal."""
+    return [s for s in signals if s.p_source != "arbitrage"]
+
+
 def test_scan_unchanged_without_calibration_and_calibrated_with_it(tmp_path):
-    base = {s.participant: s for s in evaluate_tournament(T, _data(), now=NOW)}
+    base = {s.participant: s for s in _strategy(evaluate_tournament(T, _data(), now=NOW))}
     a = base["Alpha"]
     assert a.p_title == pytest.approx(0.2)
     assert a.roi_if_wins == pytest.approx(0.25 / (0.2 * (1 + DEFAULT_V) ** 3) - 1)
@@ -57,11 +62,11 @@ def test_scan_unchanged_without_calibration_and_calibrated_with_it(tmp_path):
     con = storage.connect(tmp_path / "c.db")
     _store(con, [("v:0.70-0.80", 0.02, 40)])
     cal = calibration.load(con)
-    empty = {s.participant: s for s in evaluate_tournament(T, _data(), now=NOW,
+    empty = {s.participant: s for s in _strategy(evaluate_tournament(T, _data(), now=NOW,
                                                            calibration=calibration.load(storage.connect(
-                                                               tmp_path / "e.db")))}
+                                                               tmp_path / "e.db"))))}
     assert empty["Alpha"].roi_if_wins == pytest.approx(a.roi_if_wins)   # empty table == defaults
-    got = {s.participant: s for s in evaluate_tournament(T, _data(), now=NOW, calibration=cal)}
+    got = {s.participant: s for s in _strategy(evaluate_tournament(T, _data(), now=NOW, calibration=cal))}
     g = got["Alpha"]
     # no bracket -> the future matches' prices are unknown -> v stays DEFAULT_V (review M1)
     assert g.roi_if_wins == pytest.approx(a.roi_if_wins)
@@ -97,11 +102,11 @@ def _cal(con):
 def test_pbias_applied_only_with_enough_observations(tmp_path):
     con = storage.connect(tmp_path / "c.db")
     _store(con, [("pbias:kalshi_outright:0.20-0.30", 0.03, 29)])
-    s = {x.participant: x for x in evaluate_tournament(T, _data(), now=NOW, calibration=_cal(con))}
+    s = {x.participant: x for x in _strategy(evaluate_tournament(T, _data(), now=NOW, calibration=_cal(con)))}
     assert s["Alpha"].p_title == pytest.approx(0.2)
     _store(con, [("pbias:kalshi_outright:0.10-0.20", 0.03, 30)])   # 0.2 is in [0.2, 0.3): still 29
     con.execute("UPDATE calibration SET n=30 WHERE key='pbias:kalshi_outright:0.20-0.30'")
-    s = {x.participant: x for x in evaluate_tournament(T, _data(), now=NOW, calibration=_cal(con))}
+    s = {x.participant: x for x in _strategy(evaluate_tournament(T, _data(), now=NOW, calibration=_cal(con)))}
     assert s["Alpha"].p_title == pytest.approx(0.23)
     assert any(n.startswith("калібровано: p kalshi_outright +3.0 пп") for n in s["Alpha"].notes)
 

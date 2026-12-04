@@ -19,6 +19,7 @@ from .notify import DISCLAIMER, format_signal, record_alert, send_telegram, shou
 from .scan import (
     active_tournaments,
     evaluate_tournament,
+    execution_for,
     fetch_tournament,
     load_config,
     load_settings,
@@ -27,7 +28,7 @@ from .scan import (
 from .scheduler import tournaments_in_window
 
 REMINDER_LEAD = timedelta(hours=6)   # remind when the next match starts within this window
-ALERT_VERDICTS = ("🟢", "🟡")
+ALERT_VERDICTS = ("🟢", "🟡", "💰")
 
 
 def _clients():
@@ -65,7 +66,8 @@ def scan_job(config_path: str, db_path: str, *, notify: bool = False, sheets: bo
         if wants_calibration(t, settings) and cal is None:
             cal = calibration.load(con, min_n_v=settings.get("calibration_min_n_v", calibration.MIN_N_V))
         signals += evaluate_tournament(t, data, now=now, depth_fn=pm.no_depth,
-                                       calibration=cal if wants_calibration(t, settings) else None)
+                                       calibration=cal if wants_calibration(t, settings) else None,
+                                       execution=execution_for(t, settings))
     from .model.ranking import rank_key  # noqa: PLC0415
 
     signals.sort(key=rank_key)

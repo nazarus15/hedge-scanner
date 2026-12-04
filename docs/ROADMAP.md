@@ -40,4 +40,7 @@
 - [x] 5.1 Локальний веб-дашборд (лише читання): вкладки Сканер / Історія / Матчі / Позиції / Аналіз, експорт у статичний HTML — `dashboard/`, `python -m hedge_scanner dashboard --open`
 - [x] 5.2 Історія коефіцієнтів для вибраних подій: `watch add`, збір у `run`/`snapshot`/`history collect`, результати `settle` — `history.py`, `docs/HISTORY.md`
 - [x] 5.3 Аналіз пост-фактум і калібрування (фактичні v по кошиках ціни, зсув p, Brier) — `analysis.py`, `calibration.py`; застосування в скані лише за `use_calibration: true`
+- [x] 5.5 Режим виконання `execution: maker|taker` у скані й бектесті (`--execution`) — `pricing.bet_cost`, `quote_overhead`
+- [x] 5.6 Арбітраж переможця PM ↔ Kalshi (`💰 Арбітраж`, Telegram) — `arbitrage.py`
+- [x] 5.7 Груповий формат: ⛔ з поясненням ризику втрати всього бюджету — `strategy.GROUP_FORMATS`
 - [ ] 5.4 Увімкнути калібрування після ≥ 30 закритих матчів у кожному кошику на живих даних

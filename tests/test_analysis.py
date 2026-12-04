@@ -149,7 +149,7 @@ def test_calibration_from_backtest_datasets(tmp_path):
     assert all(v == 0.0 for k, (v, n) in out.items() if k.startswith("pbias:"))
     rep = calibration_report(con, DATA)
     b = next(x for x in rep["buckets"] if x["source"] == "kalshi_outright" and x["lo"] == .1)
-    assert b["tournaments"] <= 12 and b["se"] > 0 and abs(b["bias"]) < 2 * b["se"]
+    assert b["tournaments"] <= 17 and b["se"] > 0 and abs(b["bias"]) < 2 * b["se"]
 
 
 def test_bias_stats_participant_weighted_and_clustered():

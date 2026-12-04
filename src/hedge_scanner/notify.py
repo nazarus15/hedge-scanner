@@ -25,23 +25,30 @@ def _utc_iso(dt: datetime) -> str:
     return dt.isoformat()
 
 
+def _alert_participant(signal: Signal) -> str:
+    """Arbitrage alerts are tracked apart from the strategy verdict of the same participant,
+    otherwise 🟢 and 💰 would keep replacing each other and re-alert on every scan."""
+    return f"{signal.participant} [arb]" if signal.p_source == "arbitrage" else signal.participant
+
+
 def should_alert(con: sqlite3.Connection, signal: Signal, now: datetime) -> bool:
+    who = _alert_participant(signal)
     last = con.execute(
         "SELECT verdict FROM alerts WHERE tournament=? AND participant=? ORDER BY ts DESC, id DESC LIMIT 1",
-        (signal.tournament, signal.participant),
+        (signal.tournament, who),
     ).fetchone()
     if last is not None and last[0] == signal.verdict:
         return False
     dup = con.execute(
         "SELECT 1 FROM alerts WHERE tournament=? AND participant=? AND verdict=? AND ts > ? LIMIT 1",
-        (signal.tournament, signal.participant, signal.verdict, _utc_iso(now - DEDUP_WINDOW)),
+        (signal.tournament, who, signal.verdict, _utc_iso(now - DEDUP_WINDOW)),
     ).fetchone()
     return dup is None
 
 
 def record_alert(con: sqlite3.Connection, signal: Signal, now: datetime) -> None:
     con.execute("INSERT INTO alerts (tournament, participant, verdict, ts) VALUES (?,?,?,?)",
-                (signal.tournament, signal.participant, signal.verdict, _utc_iso(now)))
+                (signal.tournament, _alert_participant(signal), signal.verdict, _utc_iso(now)))
     con.commit()
 
 

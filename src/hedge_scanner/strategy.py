@@ -16,10 +16,16 @@ from .models import Signal
 from .pricing import expected_value, required_overvaluation, roi_if_favourite_wins
 
 DEFAULT_V = 0.026          # avg cost per match (fee + half spread), sheet cell B1
+DEFAULT_V_MAKER = 0.005    # maker fee 0.0175·(1−P) at P≈0.7, no spread crossed
 MIN_P = 0.15               # ignore long shots
 MAX_MATCHES = 7
 GREEN_ROI = 0.05
 KNOCKOUT_FORMATS = {"knockout", "playoff", "bracket"}
+GROUP_FORMATS = {"groups", "group", "round_robin", "round-robin", "swiss", "league"}
+
+
+def default_v(execution: str = "taker") -> float:
+    return DEFAULT_V_MAKER if execution == "maker" else DEFAULT_V
 
 
 @dataclass
@@ -49,7 +55,11 @@ def pick_p(c: Candidate) -> tuple[float | None, str]:
 
 def rejection_reasons(c: Candidate, p: float | None) -> list[str]:
     r = []
-    if c.format.lower() not in KNOCKOUT_FORMATS:
+    fmt = c.format.lower()
+    if fmt in GROUP_FORMATS:
+        r.append(f"format '{c.format}': груповий етап — фаворит може програти матч і все одно виграти "
+                 "титул, тоді перекат втрачено, а NO програє (−весь бюджет)")
+    elif fmt not in KNOCKOUT_FORMATS:
         r.append(f"format '{c.format}' is not knockout")
     if c.matches_left > MAX_MATCHES:
         r.append(f"n={c.matches_left} > {MAX_MATCHES}")

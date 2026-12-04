@@ -17,14 +17,15 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from .arbitrage import outright_arbs
 from .matching import find_next_match, match_all
 from .model.bracket import Bracket
 from .model.estimate import estimate_p
 from .model.ranking import days_locked, ev_per_day, rank_key
 from .model.ratings import fit_to_title_targets
 from .models import MatchMarket, OutrightMarket, Signal
-from .pricing import devig, path_overheads, price_with_fee
-from .strategy import DEFAULT_V, MIN_P, Candidate, evaluate
+from .pricing import check_execution, devig, match_overhead_for, quote_overhead
+from .strategy import MIN_P, Candidate, default_v, evaluate
 
 if TYPE_CHECKING:
     from .calibration import Calibration
@@ -47,6 +48,11 @@ def load_settings(path: str | Path) -> dict:
 def wants_calibration(t: dict, settings: dict) -> bool:
     """`use_calibration` of the tournament, else the top-level one; off by default."""
     return bool(t.get("use_calibration", settings.get("use_calibration", False)))
+
+
+def execution_for(t: dict, settings: dict) -> str:
+    """`execution` (taker|maker) of the tournament, else the top-level one; taker by default."""
+    return check_execution(str(t.get("execution", settings.get("execution", "taker"))))
 
 
 @dataclass
@@ -169,39 +175,43 @@ class _Path:
 
 
 def _path(t: dict, data: TournamentData, ov: dict, k_name: str | None,  # noqa: PLR0917
-          nm: MatchMarket | None, bracket: Bracket | None, strengths, match_mids: dict) -> _Path:
+          nm: MatchMarket | None, bracket: Bracket | None, strengths, match_mids: dict,
+          execution: str = "taker") -> _Path:
     """matches_left, model p and per-match overheads of one participant."""
+    dv = default_v(execution)
     out = _Path(n=ov.get("matches_left", t["matches_left"]))
     nm_ok = nm is not None and two_sided_mid(nm.quote) is not None
     if bracket and strengths and k_name in bracket.alive:
         est = estimate_p(bracket, k_name, strengths=strengths, scheduled_match_prices=match_mids)
         out.p_model, out.source = est.p, est.source
         out.n = ov.get("matches_left", bracket.matches_left(k_name))
-        out.overheads = path_overheads(est.path_probs, []) if est.path_probs else None
+        out.overheads = ([match_overhead_for(f, execution) for f in est.path_probs]
+                         if est.path_probs else None)
         out.fair_probs = list(est.path_probs or [])
         if out.overheads and nm_ok and out.source == "matches+model":
             # v1 against the SAME fair price that is inside p (devigged match prob), so that
             # p·(1+v1) = actual cost of the bet and the match overround is not lost
-            out.overheads[0] = price_with_fee(nm.quote.ask) / est.path_probs[0] - 1.0
+            out.overheads[0] = quote_overhead(nm.quote.bid, nm.quote.ask, est.path_probs[0], execution)
             out.real_first = True
     elif nm_ok and out.n >= 1:
         # no bracket: real cost of the first match vs its devigged price, default for the rest
-        out.overheads = ([price_with_fee(nm.quote.ask) / _devig_match(data, nm) - 1.0]
-                         + [DEFAULT_V] * (out.n - 1))
+        out.overheads = ([quote_overhead(nm.quote.bid, nm.quote.ask, _devig_match(data, nm), execution)]
+                         + [dv] * (out.n - 1))
         out.real_first = True
     n = out.n
     if out.overheads and len(out.overheads) != n:   # manual matches_left override
-        out.overheads = (out.overheads[:1] + [DEFAULT_V] * (n - 1)) if n >= 1 else None
+        out.overheads = (out.overheads[:1] + [dv] * (n - 1)) if n >= 1 else None
         out.fair_probs = out.fair_probs[:1]
     return out
 
 
 def _calibrated_overheads(cal: Calibration, overheads: list[float] | None, fair_probs: list[float | None],
                           real_first: bool, n: int) -> tuple[list[float] | None, str | None]:
-    """Replace v of matches without a real quote by the calibrated bucket value (if n is enough)."""
+    """Replace v of matches without a real quote by the calibrated bucket value (if n is enough).
+    Calibrated v are measured taker costs: used for taker execution only (see evaluate_tournament)."""
     if n < 1:
         return overheads, None
-    out = list(overheads) if overheads else [DEFAULT_V] * n
+    out = list(overheads) if overheads else [default_v("taker")] * n
     used: list[int] = []
     for i in range(n):
         if i == 0 and real_first:
@@ -216,9 +226,11 @@ def _calibrated_overheads(cal: Calibration, overheads: list[float] | None, fair_
 
 
 def _calibrate(cal: Calibration, overheads, fair_probs, real_first: bool, n: int,  # noqa: PLR0917
-               p_k: float | None, p_model: float | None, source: str):
+               p_k: float | None, p_model: float | None, source: str, *, calibrate_v: bool = True):
     """(overheads, p_k, p_model, notes) with calibrated v and p-bias applied where n is enough."""
-    overheads, note_v = _calibrated_overheads(cal, overheads, fair_probs, real_first, n)
+    note_v = None
+    if calibrate_v:
+        overheads, note_v = _calibrated_overheads(cal, overheads, fair_probs, real_first, n)
     p_k, note_k = cal.adjust_p("kalshi_outright", p_k)
     p_model, note_m = cal.adjust_p(source, p_model)
     return overheads, p_k, p_model, [x for x in (note_v, note_k, note_m) if x]
@@ -227,10 +239,14 @@ def _calibrate(cal: Calibration, overheads, fair_probs, real_first: bool, n: int
 def evaluate_tournament(t: dict, data: TournamentData, *, now: datetime | None = None,
                         depth_fn: Callable[[OutrightMarket], float | None] | None = None,
                         budget: float = DEFAULT_BUDGET,
-                        calibration: Calibration | None = None) -> list[Signal]:
+                        calibration: Calibration | None = None,
+                        execution: str = "taker") -> list[Signal]:
     """Verdicts for one tournament. `calibration` (opt-in, see calibration.py) replaces the default
-    v of matches without a real quote and corrects p by the learned bias; None = defaults."""
+    v of matches without a real quote and corrects p by the learned bias; None = defaults.
+    `execution`: taker (ask + 7 % fee formula) or maker (limit order at the bid + maker fee; the fill
+    is not guaranteed). Outright arbitrage PM vs Kalshi is checked for every participant."""
     now = now or datetime.now(UTC)
+    check_execution(execution)
     k_fair = _kalshi_fair(data.kalshi_outrights)
     pm_to_k = match_all([r.participant for r in data.pm], list(k_fair), t.get("aliases"))
     overrides = t.get("participants") or {}
@@ -259,12 +275,13 @@ def evaluate_tournament(t: dict, data: TournamentData, *, now: datetime | None =
         ov = overrides.get(row.participant, {}) or (overrides.get(k_name, {}) if k_name else {})
         p_k = k_fair.get(k_name) if k_name else None
         nm = next_matches.get(k_name) if k_name else None
-        path = _path(t, data, ov, k_name, nm, bracket, strengths, match_mids)
+        path = _path(t, data, ov, k_name, nm, bracket, strengths, match_mids, execution)
         n, p_model, source, overheads = path.n, path.p_model, path.source, path.overheads
         cal_notes: list[str] = []
         if calibration is not None:
             overheads, p_k, p_model, cal_notes = _calibrate(calibration, overheads, path.fair_probs,
-                                                            path.real_first, n, p_k, p_model, source)
+                                                            path.real_first, n, p_k, p_model, source,
+                                                            calibrate_v=execution == "taker")
 
         p_ref = ov.get("p_manual", p_model if p_model is not None else p_k)
         if p_ref is not None and p_ref < MIN_P:
@@ -273,6 +290,8 @@ def evaluate_tournament(t: dict, data: TournamentData, *, now: datetime | None =
             continue  # long shot without independent p: not worth a row
 
         notes = _context_notes(t, row, nm, has_bracket=bracket is not None) + cal_notes
+        if execution == "maker":
+            notes.append(MAKER_NOTE)
 
         cand = Candidate(
             tournament=t["name"], participant=row.participant, format=t["format"],
@@ -280,9 +299,42 @@ def evaluate_tournament(t: dict, data: TournamentData, *, now: datetime | None =
             same_settlement_rules=t.get("same_settlement_rules", True),
             p_model=p_model, p_model_source=source, overheads=overheads,
         )
-        signals.append(_finalize(evaluate(cand), row, notes, now=now, depth_fn=depth_fn, budget=budget,
-                                 _ends_at=_parse_date(t.get("ends_at"))))
+        signals.append(_finalize(evaluate(cand, default_v(execution)), row, notes, now=now,
+                                 depth_fn=depth_fn, budget=budget, _ends_at=_parse_date(t.get("ends_at"))))
+    signals += arbitrage_signals(t, data, now=now)
     return sorted(signals, key=rank_key)
+
+
+MAKER_NOTE = "виконання: мейкер (лімітні ордери Kalshi за bid, заповнення до матчу не гарантоване)"
+ARB_VERDICT = "💰 Арбітраж"
+
+
+def arbitrage_signals(t: dict, data: TournamentData, *, now: datetime) -> list[Signal]:
+    """Outright arbitrage PM vs Kalshi on the same winner market, any participant (no p needed)."""
+    if not data.kalshi_outrights:
+        return []
+    k_rows = {m.participant: m for m in data.kalshi_outrights}
+    pm_to_k = match_all([r.participant for r in data.pm], list(k_rows), t.get("aliases"))
+    out = []
+    for row in data.pm:
+        k = k_rows.get(pm_to_k.get(row.participant, ""))
+        if k is None:
+            continue
+        for a in outright_arbs(row.participant, row.quote.bid, row.quote.ask, k.quote.bid, k.quote.ask):
+            notes = [f"{a.leg}: PM {a.pm_price:.3f} + Kalshi {a.k_price:.3f} (+fee) = {a.cost:.3f} "
+                     "за $1 виплати",
+                     "перевір правила розрахунку обох майданчиків (зняття, walkover, 50/50) — "
+                     "ноги мають бути еквівалентні",
+                     "PM — лімітним ордером (taker fee з'їдає маржу); ціни можуть зникнути до виконання",
+                     "Рішення і виконання — вручну"]
+            s = Signal(t["name"], row.participant, 0, row.quote.bid, None, "arbitrage", None, a.cost,
+                       a.roi, a.roi, ARB_VERDICT, notes, url=row.url)
+            closes = _parse_date(t.get("ends_at")) or row.closes_at
+            if closes:
+                s.days_locked = days_locked(now, closes)
+                s.ev_per_day = ev_per_day(s.ev, s.days_locked)
+            out.append(s)
+    return out
 
 
 def fetch_tournament(t: dict, pm, ks) -> TournamentData:

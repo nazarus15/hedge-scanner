@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from math import prod
 
 KALSHI_FEE_K = 0.07  # taker fee per contract = k * P * (1 - P)
+KALSHI_MAKER_FEE_K = 0.0175  # maker fee (resting limit order) on markets that charge one; else 0
+EXECUTIONS = ("taker", "maker")
 
 
 def kalshi_fee(price: float, k: float = KALSHI_FEE_K) -> float:
@@ -204,3 +206,39 @@ def path_overheads(
         else:
             out.append(match_overhead(fair, default_half_spread, k))
     return out
+
+
+# ---- execution mode: taker (cross the spread) or maker (limit order at the bid) -------------
+
+def check_execution(execution: str) -> str:
+    if execution not in EXECUTIONS:
+        raise ValueError(f"execution must be one of {EXECUTIONS}, got {execution!r}")
+    return execution
+
+
+def bet_cost(bid: float | None, ask: float, execution: str = "taker") -> float:
+    """Cost of a $1-payout YES contract on Kalshi.
+
+    taker: ask + taker fee. maker: a resting limit order at the bid + maker fee (fill not guaranteed
+    before the match; without a bid the order would sit at the ask -> taker cost).
+    """
+    if check_execution(execution) == "maker" and bid is not None and 0.0 < bid <= ask:
+        return price_with_fee(bid, KALSHI_MAKER_FEE_K)
+    return price_with_fee(ask)
+
+
+def match_overhead_for(fair_p: float, execution: str = "taker", half_spread: float = 0.005) -> float:
+    """Model overhead v of a match without a quote. maker: order at the fair price + maker fee
+    (conservatively no half-spread gain: the bid is below fair, but the fill is uncertain)."""
+    if check_execution(execution) == "maker":
+        _check_price(fair_p)
+        return kalshi_fee(fair_p, KALSHI_MAKER_FEE_K) / fair_p
+    return match_overhead(fair_p, half_spread)
+
+
+def quote_overhead(bid: float | None, ask: float, fair_p: float, execution: str = "taker") -> float:
+    """v of a quoted match against its fair (devigged) price; maker v is floored at 0 (a fill below
+    fair is a bonus, not something to plan with)."""
+    v = bet_cost(bid, ask, execution) / fair_p - 1.0
+    return max(v, 0.0) if execution == "maker" else v
+

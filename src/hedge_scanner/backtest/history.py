@@ -87,6 +87,18 @@ SPECS: list[TournamentSpec] = [
                    "KXATPMATCH", "2026-06-26", "2026-07-13", 7),
     TournamentSpec("wim-women-2026", "Wimbledon 2026 women", "2026-womens-wimbledon-winner", "KXWTA-26WIM",
                    "KXWTAMATCH", "2026-06-26", "2026-07-12", 7),
+    TournamentSpec("uso-men-2025", "US Open 2025 men", "2025-us-open-winner-m", "KXUSOMENSINGLES-25",
+                   "KXATPMATCH", "2025-08-20", "2025-09-08", 7),
+    TournamentSpec("uso-women-2025", "US Open 2025 women", "2025-us-open-winner-w", "KXUSOWOMENSINGLES-25",
+                   "KXWTAMATCH", "2025-08-20", "2025-09-07", 7),
+    TournamentSpec("vienna-2026", "ATP Vienna 2026", "atp-tournament-winner-2026-135035", "KXATP-26VIENNA",
+                   "KXATPMATCH", "2026-10-22", "2026-11-03", 5, notes="ATP 500, 32 draw: 5 matches"),
+    TournamentSpec("paris-2026", "ATP Paris Masters 2026", "atp-tournament-winner-2026-135039",
+                   "KXATP-26PARIS",
+                   "KXATPMATCH", "2026-10-29", "2026-11-10", 5, notes="top seeds have a first-round bye"),
+    TournamentSpec("atpfinals-2026", "ATP Finals 2026", "nitto-atp-finals-2026-winner", "KXATP-26FINALS",
+                   "KXATPMATCH", "2026-11-12", "2026-11-23", 5, format="groups",
+                   notes="round robin (3 group matches) + SF + F; not a knockout"),
     TournamentSpec("uso-men-2026", "US Open 2026 men", "2026-mens-us-open-winner-tennis", "KXATP-26USO",
                    "KXATPMATCH", "2026-08-27", "2026-09-15", 7),
     TournamentSpec("uso-women-2026", "US Open 2026 women", "2026-womens-us-open-winner-tennis", "KXWTA-26USO",
@@ -377,7 +389,7 @@ class Builder:
         }
 
     def _field(self, series: str, markets: list[dict], ts: list[int], start: int, end: int):
-        """Per-market as-of mids of the live field and two field sums for devig:
+        """Per-market as-of two-sided mids of the live field (k_mid) and two field sums for devig:
         two-sided quotes only (default) and all mids (one-sided long shots counted at ask/2)."""
         live = [m for m in markets
                 if (parse_ts(m.get("close_time")) or 0) >= start
@@ -396,7 +408,9 @@ class Builder:
                                      after=after)
             two[name] = asof_series([(c["ts"], two_sided_mid(c)) for c in cs], ts, valid_until=close,
                                     after=after)
-        return mids, field_sums(two, len(ts)), field_sums(mids, len(ts)), len(live)
+        # k_mid (the devig numerator) uses the same two-sided rule as the default denominator: with
+        # candle_mid an eliminated player's empty book (no bid, no ask) read as 0.5 and gave p ≈ 0.5
+        return two, field_sums(two, len(ts)), field_sums(mids, len(ts)), len(live)
 
     def refresh_field(self, ds: dict, spec: TournamentSpec) -> dict:
         """Re-collect the Kalshi outright field (k_mid, field sums) of an existing dataset."""

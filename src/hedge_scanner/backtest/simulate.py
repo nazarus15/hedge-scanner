@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from itertools import product
 from math import prod
 
-from ..pricing import KALSHI_FEE_K, price_with_fee
+from ..pricing import KALSHI_FEE_K, bet_cost, price_with_fee
 from ..strategy import DEFAULT_V, GREEN_ROI, MAX_MATCHES, Candidate, evaluate
 from .history import DAY, HOUR
 
@@ -39,6 +39,7 @@ class Params:
     pm_half_spread: float = 0.005  # PM history is last/mid price: YES_bid ~ history - half spread
     blackout_before: int = 6 * HOUR  # no entries from 6h before ...
     blackout_after: int = 8 * HOUR   # ... to 8h after a scheduled match of the round
+    execution: str = "taker"         # maker: match bets filled at the recorded bid + maker fee (optimistic)
 
 
 @dataclass
@@ -150,7 +151,8 @@ def settle(tr: Trade, ds: dict, params: Params) -> Trade:
     tr.exit_ts = final_ts
     rem = [m for m in ds["winner_matches"] if m["start_ts"] > tr.entry_ts]
     known = [m for m in rem if m.get("ask") is not None]
-    costs = [price_with_fee(m["ask"], params.k) for m in known]
+    costs = [price_with_fee(m["ask"], params.k) if params.execution == "taker"
+             else bet_cost(m.get("bid"), m["ask"], "maker") for m in known]
     tr.match_asks = [m["ask"] for m in known]
     k_missing = tr.n - len(known)
     mids = [((m["bid"] or m["ask"]) + m["ask"]) / 2.0 for m in known]
