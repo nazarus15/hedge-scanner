@@ -39,12 +39,13 @@ def cmd_scan(a) -> int:
     if a.contracts_out:
         write_contracts(a.contracts_out, res.contracts, res.spots, now)
     print(f"contracts {res.stats.get('contracts')} options {res.stats.get('options')} "
-          f"hedges {len(res.opportunities)} cross {len(res.cross)} near {len(res.rejected)} "
+          f"hedges {len(res.opportunities)} cross {len(res.cross)} digital {len(res.digital)} "
+          f"ladder {len(res.ladder)} near {len(res.rejected)} "
           f"api calls {venues.http.calls}")
     for v, h in res.health.items():
         if not h["ok"]:
             print(f"::warning::{v}: {h['error'][:150]}")
-    for o in res.opportunities[:10] + res.cross[:5]:
+    for o in res.opportunities[:10] + res.cross[:5] + res.digital[:5] + res.ladder[:5]:
         print(f"  {o.strategy} {o.coin} {o.contract.title[:60]} cap ${o.capital:,.0f} "
               f"min ${o.min_profit:,.2f} APR {o.apr:.0%}")
     send = None if a.notify else print
