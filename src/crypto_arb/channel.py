@@ -111,13 +111,16 @@ class Telegram:
         try:
             ups = self.call("getUpdates", allowed_updates=["my_chat_member", "channel_post"], timeout=0)
         except Exception as e:  # noqa: BLE001
-            log.warning("discover channel: %s", e)
+            print(f"::warning::discover channel: {e}")
             return None
+        objs = [next((v for v in u.values() if isinstance(v, dict)), {}) for u in ups]
+        seen = sorted({str(x.get("chat", {}).get("type")) for x in objs})
+        print(f"channel discovery: {len(ups)} updates, chat types {seen}")
         for u in reversed(ups):
             m = u.get("my_chat_member") or {}
             chat = m.get("chat") or (u.get("channel_post") or {}).get("chat") or {}
             status = (m.get("new_chat_member") or {}).get("status")
-            if chat.get("type") == "channel" and (status in (None, "administrator")):
+            if chat.get("type") == "channel" and (status in (None, "administrator", "member")):
                 return str(chat["id"])
         return None
 
