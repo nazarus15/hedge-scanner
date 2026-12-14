@@ -710,5 +710,7 @@ def test_paper_limit_stats_on_page(tmp_path):
     c, o = contract(), option()
     mk, _ = price_pair(c, o, [Level(0.87, 2000)], [Level(900.0, 50)], 60000.0, F0, NOW, "maker")
     PaperExecutor(db).open(mk, NOW)
+    storage.save_run(db, SimpleNamespace(started=NOW, stats={}, health={}, spots={}, opportunities=[],
+                                         cross=[], rejected=[]))
     html = render(db)
     assert "Лімітні paper-ордери: 1" in html and "ще чекають 1" in html
