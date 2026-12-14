@@ -510,14 +510,14 @@ def render(db) -> str:
             f"<td>{json.loads(h['stats'] or '{}').get('contracts', '')}</td></tr>"
             for h in storage.history(db, 3))
         pills = "".join(
-            f"<tr><td class=l>{_v(v)}</td><td>{h['n']}</td><td class=l>"
+            f"<tr><td class=l>{_v(v)}</td><td>{h['n']}</td><td>{_f(h.get('sec'), '{:.0f} с')}</td><td class=l>"
             f"{'<span class=good>працює</span>' if h['ok'] else '<span class=bad>' + escape(h['error'][:80]) + '</span>'}"
             f"</td></tr>" for v, h in health.items())
         spot_s = " · ".join(f"{escape(k)} {v:,.6g}" for k, v in spots.items())
         tech = (f"<p class=muted>Режим виконання: {'лімітні ордери (maker)' if mode == 'maker' else 'маркет (taker)'}"
                 f" · контрактів {stats.get('contracts', 0)} · опціонів {stats.get('options', 0)} · пар перевірено "
                 f"{stats.get('pairs_checked', 0)}, оцінено {stats.get('pairs_priced', 0)}</p>"
-                f"<p class=muted>{spot_s}</p>{life}<div class=x><table><tr><th class=l>Джерело</th><th>Записів</th>"
+                f"<p class=muted>{spot_s}</p>{life}<div class=x><table><tr><th class=l>Джерело</th><th>Записів</th><th>Час</th>"
                 f"<th class=l>Стан</th></tr>{pills}</table></div>"
                 "<h4>Історія сканувань (3 дні)</h4><div class=x><table><tr><th>Час</th><th>Знайдено</th>"
                 f"<th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>")

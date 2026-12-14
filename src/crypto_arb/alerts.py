@@ -3,7 +3,9 @@ TELEGRAM_CHAT_ID). Without secrets the text is printed. Every message ends with 
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
+from html import escape, unescape
 
 from hedge_scanner.notify import DISCLAIMER, send_telegram
 
@@ -14,68 +16,109 @@ from .models import TOUCH_DOWN, Opportunity
 PAGE = "https://nazarus15.github.io/hedge-scanner/arb/"
 
 
-def _usd(x: float) -> str:
-    return f"${x:,.2f}"
+VENUE = {"polymarket": "Polymarket", "kalshi": "Kalshi", "deribit": "Deribit", "okx": "OKX",
+         "bybit": "Bybit", "binance": "Binance"}
+ICON = {"reverse_hedge": "🛡", "cross_venue": "🔀", "ladder": "🪜", "digital_spread": "🎯"}
+
+
+def _v(name: str) -> str:
+    return VENUE.get(name, name)
+
+
+def _money(x: float) -> str:
+    return f"{'+' if x >= 0 else '−'}${abs(x):,.2f}"
+
+
+def _left(days: float) -> str:
+    return f"{days * 24:.0f} год" if days < 2 else f"{days:.0f} дн"
+
+
+def _how(o: Opportunity, leg: str) -> str:
+    if o.execution != "maker":
+        return "маркет"
+    return "ліміт" if (o.leg_exec or {}).get(leg, "limit") == "limit" else "маркет"
+
+
+def _rate(o: Opportunity) -> str:
+    """'APR 19% · 17 дн'; for deals shorter than 2 days the APR is meaningless: 'за 1 год'."""
+    return f"APR {o.apr:.0%} · {_left(o.days)}" if o.days >= 2 else f"за {_left(o.days)}"
+
+
+def _a(url: str, text: str) -> str:
+    return f'<a href="{escape(url, quote=True)}">{escape(text)}</a>'
+
+
+def title(o: Opportunity, link: str | None = None) -> str:
+    """'🛡 BTC ↑65,000 · до 01.01' — the same words as the page card."""
+    c = o.contract
+    arrow = "↓" if c.kind == TOUCH_DOWN else "↑"
+    digital = o.strategy == "digital_spread"
+    when = f"о {c.window_end:%d.%m %H:%M} UTC" if digital else f"до {c.window_end:%d.%m}"
+    what = f"вище {c.level:,.6g}" if o.strategy == "digital_spread" else f"{arrow}{c.level:,.6g}"
+    name = f"<b>{escape(o.coin)} {what}</b>"
+    if link:
+        name = f'<a href="{escape(link, quote=True)}">{name}</a>'
+    return f"{ICON.get(o.strategy, '•')} {name} · {when}"
+
+
+def steps(o: Opportunity) -> list[str]:
+    c = o.contract
+    n = o.n_contracts
+    if o.strategy == "digital_spread":
+        lo, sh = o.option, o.short_option
+        return [f"{o.legs[0].outcome} на {_a(c.url, 'Kalshi')} — {n:,.0f} × {o.cost_bet / n:.3f}",
+                f"купи {lo.opt_type} {escape(lo.instrument)} ({_v(lo.venue)}) — {o.option_qty:g} × "
+                f"${o.legs[1].limit_price:,.2f}",
+                f"продай {sh.opt_type} {escape(sh.instrument)} — {o.option_qty:g} × "
+                f"${o.legs[2].limit_price:,.2f}"]
+    if o.strategy in ("cross_venue", "ladder"):
+        oc = o.other_contract
+        arrow = "↓" if c.kind == TOUCH_DOWN else "↑"
+        ya = f" {arrow}{c.level:,.6g} до {c.window_end:%d.%m}" if o.strategy == "ladder" else ""
+        na = f" {arrow}{oc.level:,.6g} до {oc.window_end:%d.%m}" if o.strategy == "ladder" else ""
+        return [f"YES{ya} на {_a(c.url, _v(c.venue))} — {n:,.0f} × {o.cost_bet / n:.3f} · {_how(o, 'bet')}",
+                f"NO{na} на {_a(oc.url, _v(oc.venue))} — {n:,.0f} × {o.cost_option / n:.3f} · "
+                f"{_how(o, 'opt')}"]
+    op = o.option
+    out = [f"NO на {_a(c.url, _v(c.venue))} — {n:,.2f} × {o.cost_bet / n:.3f} · {_how(o, 'bet')}",
+           f"{op.opt_type} {escape(op.instrument)} ({_v(op.venue)}) — {o.option_qty:g} × "
+           f"${o.cost_option / o.option_qty:,.2f} · {_how(o, 'opt')}"]
+    if o.recovery_level:
+        sign = "≤" if c.kind == TOUCH_DOWN else "≥"
+        out.append(f"торкнулось — продай опціон, без збитку поки {escape(o.coin)} {sign} "
+                   f"{o.recovery_level:,.6g} (H*)")
+    return out
+
+
+def warnings(o: Opportunity) -> list[str]:
+    out = []
+    if o.uncovered_days > 0:
+        out.append(f"опціон спливає на {o.uncovered_days:.1f} дн раніше "
+                   f"(шанс торкання {o.uncovered_prob:.1%})")
+    if o.strategy == "cross_venue" and o.contract.venue != "polymarket":
+        out.append("ризиковий напрям: різні джерела ціни")
+    if o.strategy == "digital_spread":
+        out.append("коротка нога потребує маржі")
+    out += [n for n in o.notes if "з ПК" in n]
+    return out
 
 
 def format_opportunity(o: Opportunity) -> str:
-    c = o.contract
-    arrow = "↓" if c.kind == TOUCH_DOWN else "↑"
-    if o.strategy == "digital_spread":
-        lo, sh = o.option, o.short_option
-        lines = [
-            f"🎯 Ставка vs спред {o.coin} вище {c.level:,.6g} о {c.window_end:%d.%m %H:%M} UTC",
-            f"1) {o.legs[0].outcome} Kalshi: {o.n_contracts:,.0f} × {_usd(o.cost_bet / o.n_contracts)}"
-            f" (+fee {_usd(o.fee_bet)})",
-            f"2) купити {lo.venue} {lo.instrument}, 3) продати {sh.instrument}: {o.option_qty:g} монет, "
-            f"нетто {_usd(o.cost_option)} (+fee {_usd(o.fee_option)})",
-            f"Капітал {_usd(o.capital)} · гарантовано {_usd(o.min_profit)} за будь-якої ціни · маржа окремо",
-            c.url,
-        ]
-    elif o.strategy in ("cross_venue", "ladder"):
-        oc = o.other_contract
-        title = (f"🔀 Крос-арбітраж {o.coin} {arrow}{c.level:g}" if o.strategy == "cross_venue" else
-                 f"🪜 Драбина {o.coin}: YES {arrow}{c.level:g} до {c.window_end:%d.%m} "
-                 f"+ NO {arrow}{oc.level:g} до {oc.window_end:%d.%m}")
-        lines = [
-            f"{title} · APR {o.apr:.0%}",
-            f"YES {c.venue} ({_usd(o.cost_bet / o.n_contracts)}) + NO {oc.venue} "
-            f"({_usd(o.cost_option / o.n_contracts)}) × {o.n_contracts:,.0f}",
-            f"Капітал {_usd(o.capital)} · прибуток {_usd(o.min_profit)} · {o.days:.1f} дн.",
-            c.url, oc.url,
-        ]
-    else:
-        op = o.option
-        lines = [
-            f"🛡 Хедж {o.coin} {arrow}{c.level:g} до {c.window_end:%d.%m %H:%M} UTC · APR {o.apr:.0%}",
-            f"1) NO {c.venue}: {o.n_contracts:,.2f} × {_usd(o.cost_bet / o.n_contracts)} = {_usd(o.cost_bet)}"
-            f" (+fee {_usd(o.fee_bet)})",
-            f"2) {op.opt_type.upper()} {op.venue} {op.instrument}: {o.option_qty:g} × "
-            f"{_usd(o.cost_option / o.option_qty)} = {_usd(o.cost_option)} (+fee {_usd(o.fee_option)})",
-            f"Капітал {_usd(o.capital)} · не торкнулось {_usd(o.profit_not_touched)} · "
-            f"торкнулось {_usd(o.profit_touched)}",
-            f"Мін. гарантовано {_usd(o.min_profit)} за {o.days:.1f} дн. · спот {o.spot:,.6g}",
-        ]
-        if o.recovery_level:
-            lines.append(f"H* = {o.recovery_level:,.6g} "
-                         f"(запас {o.recovery_buffer:+.2%}): опціон продати до цього рівня")
-        if o.combined and o.combined["min_profit"] > o.min_profit:
-            cb = o.combined
-            lines.append(f"Усі прибуткові рівні {len(cb['legs'])} опціонів: капітал {_usd(cb['capital'])}, "
-                         f"мін. {_usd(cb['min_profit'])} (APR {cb['apr']:.0%})")
-        if o.uncovered_days > 0:
-            lines.append(f"⚠️ опціон спливає на {o.uncovered_days:.1f} дн. раніше: P(торкання у вікні) "
-                         f"{o.uncovered_prob:.1%}, очікувана втрата {_usd(o.uncovered_loss)}")
-        lines.append(c.url)
-    if o.execution == "maker":
-        t = o.taker_ref
-        lines.append("Маркетом: " + (f"мін. {_usd(t['min_profit'])}, APR {t['apr']:.0%}" if t else
-                                     "не прибутково — лише лімітами"))
-    if o.notes:
-        lines.append("ℹ️ " + "; ".join(o.notes))
-    lines.append(f"{PAGE}#{o.anchor}")
-    lines.append(DISCLAIMER)
+    """A Telegram post (HTML): title, the guaranteed profit, numbered steps, warnings, link, manual line."""
+    lines = [title(o),
+             f"<b>{_money(o.min_profit)}</b> гарантовано · {_rate(o)}", ""]
+    lines += [f"{i}. {s}" for i, s in enumerate(steps(o), 1)]
+    warn = warnings(o)
+    if warn:
+        lines += [""] + [f"⚠️ {w}" for w in warn]
+    lines += ["", f"Капітал ${o.capital:,.0f} · {_a(f'{PAGE}#{o.anchor}', 'деталі і стакани')}",
+              f"<i>{DISCLAIMER}</i>"]
     return "\n".join(lines)
+
+
+def plain(text: str) -> str:
+    """HTML post -> plain text (private alerts are sent without parse_mode)."""
+    return unescape(re.sub(r'<a href="([^"]*)">([^<]*)</a>', r"\2 (\1)", re.sub(r"</?[bi]>", "", text)))
 
 
 def should_alert(o: Opportunity, cfg: Config) -> bool:
@@ -92,7 +135,7 @@ def dispatch(db, opps: list[Opportunity], cfg: Config, now: datetime,
     for o in opps:
         if not should_alert(o, cfg) or storage.alerted_recently(db, o.key, cfg.alert_repeat_hours, now):
             continue
-        send(format_opportunity(o))
+        send(plain(format_opportunity(o)))
         storage.mark_alerted(db, o.key, o.apr, now)
         sent.append(o)
     return sent

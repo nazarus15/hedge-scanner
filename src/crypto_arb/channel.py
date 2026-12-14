@@ -14,13 +14,14 @@ import logging
 import os
 import time
 from datetime import datetime, timedelta
+from html import escape
 from zoneinfo import ZoneInfo
 
 from hedge_scanner.notify import DISCLAIMER
 
 from . import storage
-from .alerts import PAGE, format_opportunity
-from .models import TOUCH_DOWN, Opportunity
+from .alerts import PAGE, _money, _rate, format_opportunity, title
+from .models import Opportunity
 
 log = logging.getLogger(__name__)
 API = "https://api.telegram.org"
@@ -60,7 +61,7 @@ def outages(db, health: dict, now: datetime) -> list[str]:
         since, told = storage.meta_get(db, f"down:{v}"), storage.meta_get(db, f"down_told:{v}")
         if h.get("ok", True):
             if told:
-                out.append(f"✅ {v} знову працює")
+                out.append(f"✅ {escape(v)} знову працює")
             if since:
                 storage.meta_set(db, f"down:{v}", "")
                 storage.meta_set(db, f"down_told:{v}", "")
@@ -69,7 +70,8 @@ def outages(db, health: dict, now: datetime) -> list[str]:
             storage.meta_set(db, f"down:{v}", storage.iso(now))
         elif not told and now - datetime.fromisoformat(since) >= timedelta(minutes=DOWN_ALERT_MIN):
             mins = (now - datetime.fromisoformat(since)).total_seconds() / 60
-            out.append(f"⚠️ {v} не відповідає {mins:.0f} хв: {str(h.get('error', ''))[:150]}")
+            err = escape(str(h.get("error", ""))[:150])
+            out.append(f"⚠️ <b>{escape(v)} не відповідає {mins:.0f} хв</b>\n{err}")
             storage.meta_set(db, f"down_told:{v}", storage.iso(now))
     return out
 
@@ -84,48 +86,27 @@ def openable(res) -> list[Opportunity]:
 
 
 def one_line(o: Opportunity) -> str:
-    c = o.contract
-    arrow = "↓" if c.kind == TOUCH_DOWN else "↑"
-    le = o.leg_exec or {}
-    mode = ("маркет" if o.execution != "maker" else
-            "ліміт" if set(le.values()) <= {"limit"} else "ліміт+маркет")
-    if o.strategy == "digital_spread":
-        return (f"🎯 {o.coin} вище {c.level:,.6g} о {c.window_end:%d.%m %H:%M} · "
-                f"{o.legs[0].outcome} kalshi + {o.option.opt_type}-спред {o.option.venue} · "
-                f"кап ${o.capital:,.0f} · "
-                f"мін ${o.min_profit:,.2f}")
-    if o.strategy == "ladder":
-        oc = o.other_contract
-        return (f"🪜 {o.coin} YES {arrow}{c.level:,.6g} до {c.window_end:%d.%m} "
-                f"+ NO {arrow}{oc.level:,.6g} до {oc.window_end:%d.%m} ({c.venue}) · "
-                f"кап ${o.capital:,.0f} · мін ${o.min_profit:,.2f} · "
-                f"APR {o.apr:.0%} ({mode})")
-    if o.strategy == "cross_venue":
-        legs = f"YES {c.venue} + NO {o.other_contract.venue}"
-        icon = "🔀"
-    else:
-        legs = f"NO {c.venue} + {o.option.opt_type} {o.option.venue} {o.option.instrument}"
-        icon = "🛡"
-    return (f"{icon} {o.coin} {arrow}{c.level:,.6g} до {c.window_end:%d.%m} · {legs} · "
-            f"кап ${o.capital:,.0f} · мін ${o.min_profit:,.2f} · APR {o.apr:.0%} ({mode})")
+    """'🛡 BTC ↑65,000 · до 01.01 — +$7.27 · APR 19% · 17 дн', the name links to the page card."""
+    return f"{title(o, f'{PAGE}#{o.anchor}')} — <b>{_money(o.min_profit)}</b> · {_rate(o)}"
 
 
 def digest(deals: list[Opportunity], now: datetime) -> list[str]:
     """Hourly digest split into messages under the Telegram limit."""
-    head = f"🕐 Зведення {now:%d.%m %H:%M} UTC — угод, які можна відкривати: {len(deals)}"
+    head = f"🕐 <b>Зведення · {now:%d.%m %H:%M} UTC</b>\nЗараз можна відкривати: {len(deals)}"
+    tail = f"\n\n<a href=\"{PAGE}\">Усі угоди на сайті</a>\n<i>{DISCLAIMER}</i>"
     if not deals:
-        return [f"{head}\nЗараз жодна зв'язка не проходить фільтри.\n{PAGE}\n{DISCLAIMER}"]
-    msgs, cur = [], head
+        return [f"{head}\n\nЗараз жодна зв'язка не проходить фільтри.{tail}"]
+    msgs, cur = [], head + "\n"
     for i, o in enumerate(deals, 1):
         line = f"\n{i}. {one_line(o)}"
         if len(cur) + len(line) > MAX_LEN:
             msgs.append(cur)
-            cur = f"{head} (продовження)"
+            cur = f"<b>Зведення · {now:%d.%m %H:%M} UTC</b> (далі)\n"
         cur += line
-    tail = f"\n\nДеталі і стакани: {PAGE}\n{DISCLAIMER}"
-    msgs.append(cur + tail if len(cur) + len(tail) <= MAX_LEN else cur)
-    if len(cur) + len(tail) > MAX_LEN:
-        msgs.append(tail.strip())
+    if len(cur) + len(tail) <= MAX_LEN:
+        msgs.append(cur + tail)
+    else:
+        msgs += [cur, tail.strip()]
     return msgs
 
 
@@ -190,7 +171,8 @@ class Telegram:
         if not self.token or not self.channel:
             print(f"[channel] {text}")
             return False
-        self.call("sendMessage", chat_id=self.channel, text=text, disable_web_page_preview=True)
+        self.call("sendMessage", chat_id=self.channel, text=text, parse_mode="HTML",
+                  disable_web_page_preview=True)
         time.sleep(1.0)        # channels: stay far below 20 messages per minute
         return True
 
@@ -228,13 +210,13 @@ def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
     if hush:
         fresh = []          # night in Kyiv: the morning digest lists them
     for o in fresh[:MAX_NEW_PER_RUN]:
-        if tg.send("🆕 Нова зв'язка\n" + format_opportunity(o)):
+        if tg.send("🆕 Нова зв'язка\n\n" + format_opportunity(o)):
             posted["new"] += 1
             announce(db, o)
     if len(fresh) > MAX_NEW_PER_RUN:
-        tg.send(f"…і ще {len(fresh) - MAX_NEW_PER_RUN} нових зв'язок: {PAGE}")
+        tg.send(f"…і ще {len(fresh) - MAX_NEW_PER_RUN} нових — <a href=\"{PAGE}\">на сайті</a>")
     if gone_lines and not first and not hush:
-        tg.send("⌛ Більше не проходять:\n" + "\n".join(f"• {x}" for x in gone_lines[:15]))
+        tg.send("⌛ <b>Більше не проходять</b>\n\n" + "\n".join(f"• {x}" for x in gone_lines[:15]))
         posted["gone"] = len(gone_lines)
     if not hush:
         for m in outages(db, getattr(res, "health", {}) or {}, now):

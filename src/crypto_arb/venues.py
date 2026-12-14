@@ -4,6 +4,7 @@ one scan, and records venue health instead of failing the scan."""
 from __future__ import annotations
 
 import logging
+import time
 
 from .collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from .config import Config
@@ -34,6 +35,7 @@ class LiveVenues:
         if not self.cfg.enabled(venue) or venue in self.blocked:
             return []
         h = health.setdefault(venue, {"ok": True, "n": 0, "error": ""})
+        t0 = time.monotonic()
         try:
             out = fn(*args)
             h["n"] += len(out)
@@ -44,6 +46,8 @@ class LiveVenues:
         except Exception as e:  # noqa: BLE001 - one venue must not stop the scan
             log.warning("%s: %s", venue, e)
             h.update(ok=False, error=f"{type(e).__name__}: {e}"[:200])
+        finally:
+            h["sec"] = round(h.get("sec", 0.0) + time.monotonic() - t0, 1)
         return []
 
     def contracts(self, coin: str, spec: dict, health: dict) -> list[Contract]:

@@ -131,4 +131,5 @@ def test_digital_deal_on_page_and_in_channel(tmp_path):
     assert "+$201" in html                       # headline rounds to dollars above $100
     assert o in channel.openable(res) and "🎯" in channel.one_line(o)
     text = format_opportunity(o)
-    assert "гарантовано $200.97" in text and "вручну" in text
+    assert "<b>+$200.97</b> гарантовано · за 1 год" in text and "вручну" in text
+    assert "продай call BTC-15DEC26-98000-C" in text and "маржі" in text
