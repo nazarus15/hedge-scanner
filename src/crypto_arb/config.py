@@ -36,6 +36,7 @@ class Config:
     alert_repeat_hours: float = 12.0
     paper_auto_open: bool = True
     paper_capital: float = 1000.0
+    feed_max_age_min: float = 25.0     # Bybit/Binance quotes from the owner's PC older than this are ignored
 
     def enabled(self, venue: str) -> bool:
         return bool(self.venues.get(venue, True))
@@ -56,4 +57,5 @@ def load(path: str | Path = DEFAULT_CONFIG) -> Config:
         alert_repeat_hours=float(al.get("repeat_hours", 12.0)),
         paper_auto_open=bool(pa.get("auto_open", True)),
         paper_capital=float(pa.get("capital_usd", 1000.0)),
+        feed_max_age_min=float((raw.get("feed") or {}).get("max_age_min", 25.0)),
     )

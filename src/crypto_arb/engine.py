@@ -279,6 +279,9 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
                     continue
                 opp, _why = price_pair(c, o, no_book, oa, spot, f, now)
                 if opp:
+                    note = getattr(venues, "quote_note", lambda _o: None)(o)
+                    if note:
+                        opp.notes.append(note)
                     st["pairs_priced"] += 1
                     priced.append(opp)
     best = best_per_contract(priced)

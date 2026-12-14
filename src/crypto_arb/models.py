@@ -159,3 +159,19 @@ class Opportunity:
         d = asdict(self)
         d.update(capital=self.capital, min_profit=self.min_profit, apr=self.apr, key=self.key)
         return d
+
+
+def _dt(x) -> datetime:
+    return x if isinstance(x, datetime) else datetime.fromisoformat(x)
+
+
+def contract_from_dict(d: dict) -> Contract:
+    d = dict(d)
+    d["window_start"], d["window_end"] = _dt(d["window_start"]), _dt(d["window_end"])
+    return Contract(**{k: v for k, v in d.items() if k in Contract.__dataclass_fields__})
+
+
+def option_from_dict(d: dict) -> OptionQuote:
+    d = dict(d)
+    d["expiry"] = _dt(d["expiry"])
+    return OptionQuote(**{k: v for k, v in d.items() if k in OptionQuote.__dataclass_fields__})

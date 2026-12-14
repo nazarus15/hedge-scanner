@@ -53,8 +53,16 @@ python -m crypto_arb export            # site/arb/index.html
 python -m crypto_arb calc --n 10145 --no 0.87 --bet-fee 80 --type put --strike 65000 --level 55000 \
   --premium 900 --opt-fee 25 --sell-fee 0 --haircut 0      # A = B = $300.80
 ```
-Пороги — `config/arb.yaml`. Paper-позиції — симуляція (нічого не купується). Bybit/Binance з США
-заблоковані: потрібен VPS у ЄС. Деталі стратегії, нюанси правил і ризики — `docs/PREDICT_OPTIONS_ARB_SPEC.md`.
+Пороги — `config/arb.yaml`. Paper-позиції — симуляція (нічого не купується).
+
+**Bybit і Binance** блокують сервери GitHub (США), тому їхні котирування збирає твій комп'ютер. Один раз у
+PowerShell (без адміністратора):
+```powershell
+irm https://raw.githubusercontent.com/nazarus15/hedge-scanner/main/scripts/windows/setup_feed.ps1 | iex
+```
+Скрипт ставить Git/Python (якщо нема), реєструє приховане завдання «hedge-scanner-feed» (кожні 10 хв, поки ПК
+увімкнений і ти в системі) і робить перший запуск (може один раз попросити увійти в GitHub). Лише публічні дані,
+жодних ключів бірж. Коли ПК вимкнений, сторінка показує «фід з ПК застарів», решта майданчиків працює далі. Деталі стратегії, нюанси правил і ризики — `docs/PREDICT_OPTIONS_ARB_SPEC.md`.
 
 ## Дашборд
 

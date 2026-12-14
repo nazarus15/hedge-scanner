@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import subprocess
 import sys
 from datetime import UTC, datetime
 
@@ -20,14 +22,22 @@ def cmd_scan(a) -> int:
     from .alerts import dispatch, send_events
     from .engine import scan
     from .execution import PaperExecutor
+    from .feed import Feed, write_contracts
     from .venues import LiveVenues
 
     cfg = load(a.config)
     db = storage.connect(a.db)
-    venues = LiveVenues(cfg)
     now = datetime.now(UTC)
+    feed = Feed.load(a.feed, now)
+    on_us_runner = os.getenv("GITHUB_ACTIONS") == "true"
+    venues = LiveVenues(cfg, feed=feed, direct_feed_venues=not on_us_runner)
+    if feed:
+        print(f"PC feed: {len(feed.options)} options, {len(feed.books)} books, {feed.age_min:.0f} min old"
+              + ("" if venues.feed else " (stale: ignored)"))
     res = scan(cfg, venues, now)
     storage.save_run(db, res)
+    if a.contracts_out:
+        write_contracts(a.contracts_out, res.contracts, res.spots, now)
     print(f"contracts {res.stats.get('contracts')} options {res.stats.get('options')} "
           f"hedges {len(res.opportunities)} cross {len(res.cross)} near {len(res.rejected)} "
           f"api calls {venues.http.calls}")
@@ -47,6 +57,40 @@ def cmd_scan(a) -> int:
     events = paper.monitor(res, venues, now)
     send_events(events, **kw)
     storage.prune(db)
+    return 0
+
+
+def _repo_url() -> str:
+    try:
+        return subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "https://github.com/nazarus15/hedge-scanner.git"
+
+
+def cmd_feed(a) -> int:
+    import json
+
+    from .feed import collect, load_contracts, push
+    from .http import Http
+
+    cfg = load(a.config)
+    http = Http()
+    contracts, spots = load_contracts(http, a.contracts)
+    doc = collect(cfg, http, contracts, spots)
+    print(f"{datetime.now(UTC):%Y-%m-%d %H:%M} contracts {len(contracts)} options {len(doc['options'])} "
+          f"books {len(doc['books'])} health {json.dumps(doc['health'], ensure_ascii=False)}")
+    if a.out:
+        from pathlib import Path
+
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(doc, default=str), encoding="utf-8")
+    if a.push:
+        if not doc["options"]:
+            print("nothing collected: not pushing")
+            return 1
+        push(doc, a.repo or _repo_url())
+        print("pushed to branch feed")
     return 0
 
 
@@ -89,7 +133,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--config", default=DEFAULT_CONFIG)
     s.add_argument("--db", default=storage.DEFAULT_DB)
     s.add_argument("--notify", action="store_true", help="send Telegram (else print alerts)")
+    s.add_argument("--feed", default="data/feed.json", help="Bybit/Binance quotes pushed by the owner's PC")
+    s.add_argument("--contracts-out", default="data/contracts.json",
+                   help="contracts for the PC feed (saved to the data branch)")
     s.set_defaults(fn=cmd_scan)
+    fd = sub.add_parser("feed", help="owner's PC: collect Bybit/Binance quotes and push them to branch feed")
+    fd.add_argument("--config", default=DEFAULT_CONFIG)
+    fd.add_argument("--contracts", default=None, help="contracts.json path or URL (default: data branch)")
+    fd.add_argument("--out", default=None, help="also write the feed to this file")
+    fd.add_argument("--push", action="store_true")
+    fd.add_argument("--repo", default=None, help="git URL to push to (default: origin)")
+    fd.set_defaults(fn=cmd_feed)
     e = sub.add_parser("export")
     e.add_argument("--db", default=storage.DEFAULT_DB)
     e.add_argument("--out", default="site/arb/index.html")

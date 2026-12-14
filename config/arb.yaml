@@ -37,7 +37,7 @@ coins:
     deribit: [HYPE_USDC]
     okx: HYPE-USD_UM
     bybit: HYPE
-  BNB:                 # options only on Bybit/Binance (blocked from US servers: needs an EU VPS)
+  BNB:                 # options only on Bybit/Binance (from the owner's PC feed)
     pm: bnb
     kalshi: [KXBNBMINMON, KXBNBMAXMON, KXBNBMINY, KXBNBMAXY]
     bybit: BNB
@@ -53,8 +53,11 @@ venues:
   kalshi: true
   deribit: true
   okx: true
-  bybit: true          # geo-blocks US IPs (GitHub Actions): skipped with a warning there
-  binance: true        # same
+  bybit: true          # geo-blocks US IPs (GitHub Actions): quotes come from the owner's PC feed
+  binance: true        # same (scripts/windows/setup_feed.ps1)
+
+feed:
+  max_age_min: 25      # PC feed older than this is ignored (PC off / asleep)
 
 filters:
   min_profit_usd: 5          # guaranteed minimum (worst branch) in USD

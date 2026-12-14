@@ -7,6 +7,7 @@ import logging
 
 from .collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from .config import Config
+from .feed import FEED_VENUES, Feed
 from .http import Http, VenueUnavailable
 from .models import Contract, Level, OptionQuote
 
@@ -15,8 +16,12 @@ OPTION_ASKS = {"deribit": deribit.asks, "okx": okx.asks, "bybit": bybit.asks, "b
 
 
 class LiveVenues:
-    def __init__(self, cfg: Config, http: Http | None = None):
+    def __init__(self, cfg: Config, http: Http | None = None, feed: Feed | None = None,
+                 direct_feed_venues: bool = True):
         self.cfg = cfg
+        self.direct_feed_venues = direct_feed_venues   # False on US runners: those venues geo-block them
+        self.feed = feed if feed and feed.age_min <= cfg.feed_max_age_min else None
+        self.stale_feed = feed if feed and not self.feed else None
         self.http = http or Http()
         self._books: dict[str, tuple[list[Level], list[Level]]] = {}
         self._opt: dict[str, list[Level]] = {}
@@ -53,11 +58,37 @@ class LiveVenues:
             out += self._run("deribit", health, deribit.fetch, self.http, coin, spec["deribit"], self._cache)
         if spec.get("okx"):
             out += self._run("okx", health, okx.fetch, self.http, coin, spec["okx"])
-        if spec.get("bybit"):
-            out += self._run("bybit", health, bybit.fetch, self.http, coin, spec["bybit"])
-        if spec.get("binance"):
-            out += self._run("binance", health, binance.fetch, self.http, coin, spec["binance"], self._cache)
+        for v in FEED_VENUES:
+            if spec.get(v) and self.cfg.enabled(v):
+                out += self._feed_or_direct(v, coin, spec, health)
         return out
+
+    def _feed_or_direct(self, v: str, coin: str, spec: dict, health: dict) -> list[OptionQuote]:
+        """Bybit/Binance: the PC feed while fresh, else a direct call (works only outside the US)."""
+        if self.feed:
+            got = [o for o in self.feed.options if o.venue == v and o.coin == coin]
+            fh = self.feed.health.get(v, {})
+            h = health.setdefault(v, {"ok": bool(fh.get("ok", False)), "n": 0,
+                                      "error": fh.get("error", "" if fh else "немає у фіді з ПК"),
+                                      "via": "pc-feed"})
+            h["n"] += len(got)
+            h["age_min"] = round(self.feed.age_min, 1)
+            return got
+        if not self.direct_feed_venues:
+            health[v] = {"ok": False, "n": 0, "error": (
+                f"фід з ПК застарів ({self.stale_feed.age_min:.0f} хв): комп'ютер вимкнений?"
+                if self.stale_feed else "немає фіду з ПК (scripts/windows/setup_feed.ps1)")}
+            return []
+        if v == "bybit":
+            got = self._run(v, health, bybit.fetch, self.http, coin, spec[v])
+        else:
+            got = self._run(v, health, binance.fetch, self.http, coin, spec[v], self._cache)
+        return got
+
+    def quote_note(self, o: OptionQuote) -> str | None:
+        if self.feed and o.venue in FEED_VENUES:
+            return f"котирування {o.venue} з ПК, {self.feed.age_min:.0f} хв тому — перевір перед входом"
+        return None
 
     def spots(self, coins: list[str]) -> dict[str, float]:
         try:
@@ -73,6 +104,8 @@ class LiveVenues:
         return self._books[c.key]
 
     def opt_asks(self, o: OptionQuote) -> list[Level]:
+        if self.feed and o.venue in FEED_VENUES:
+            return [Level(p, s) for p, s in self.feed.books.get(o.key, [])]
         if o.key not in self._opt:
             self._opt[o.key] = OPTION_ASKS[o.venue](self.http, o)
         return self._opt[o.key]
