@@ -9,10 +9,12 @@ Without a token or a channel the posts are printed to the log. Nothing here trad
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from hedge_scanner.notify import DISCLAIMER
 
@@ -24,6 +26,52 @@ log = logging.getLogger(__name__)
 API = "https://api.telegram.org"
 MAX_LEN = 3800             # Telegram limit is 4096 characters per message
 MAX_NEW_PER_RUN = 8
+KYIV = ZoneInfo("Europe/Kyiv")
+QUIET = (0, 7)              # Kyiv hours without single posts; the digest only every 3 h
+QUIET_DIGEST_MIN = 180.0
+DOWN_ALERT_MIN = 30.0       # a source that fails this long gets one post (and one when it is back)
+
+
+def quiet(now: datetime) -> bool:
+    h = now.astimezone(KYIV).hour
+    return QUIET[0] <= h < QUIET[1]
+
+
+def gone(db, deals: list[Opportunity]) -> list[str]:
+    """Lines of the deals announced in the channel ("🆕") that no longer pass (state kept in meta)."""
+    announced = json.loads(storage.meta_get(db, "announced") or "{}")
+    cur = {o.key for o in deals}
+    out = [line for k, line in announced.items() if k not in cur]
+    storage.meta_set(db, "announced", json.dumps({k: v for k, v in announced.items() if k in cur},
+                                                 ensure_ascii=False))
+    return out
+
+
+def announce(db, o: Opportunity) -> None:
+    announced = json.loads(storage.meta_get(db, "announced") or "{}")
+    announced[o.key] = one_line(o)
+    storage.meta_set(db, "announced", json.dumps(announced, ensure_ascii=False))
+
+
+def outages(db, health: dict, now: datetime) -> list[str]:
+    """'Source down for 30+ min' / 'back' messages, each once per outage."""
+    out = []
+    for v, h in health.items():
+        since, told = storage.meta_get(db, f"down:{v}"), storage.meta_get(db, f"down_told:{v}")
+        if h.get("ok", True):
+            if told:
+                out.append(f"✅ {v} знову працює")
+            if since:
+                storage.meta_set(db, f"down:{v}", "")
+                storage.meta_set(db, f"down_told:{v}", "")
+            continue
+        if not since:
+            storage.meta_set(db, f"down:{v}", storage.iso(now))
+        elif not told and now - datetime.fromisoformat(since) >= timedelta(minutes=DOWN_ALERT_MIN):
+            mins = (now - datetime.fromisoformat(since)).total_seconds() / 60
+            out.append(f"⚠️ {v} не відповідає {mins:.0f} хв: {str(h.get('error', ''))[:150]}")
+            storage.meta_set(db, f"down_told:{v}", storage.iso(now))
+    return out
 
 
 # ---------- what to post ----------
@@ -175,13 +223,26 @@ def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
         if live:
             storage.meta_set(db, "channel_started", storage.iso(now))
         fresh = []
+    gone_lines = gone(db, deals)
+    hush = quiet(now)
+    if hush:
+        fresh = []          # night in Kyiv: the morning digest lists them
     for o in fresh[:MAX_NEW_PER_RUN]:
         if tg.send("🆕 Нова зв'язка\n" + format_opportunity(o)):
             posted["new"] += 1
+            announce(db, o)
     if len(fresh) > MAX_NEW_PER_RUN:
         tg.send(f"…і ще {len(fresh) - MAX_NEW_PER_RUN} нових зв'язок: {PAGE}")
+    if gone_lines and not first and not hush:
+        tg.send("⌛ Більше не проходять:\n" + "\n".join(f"• {x}" for x in gone_lines[:15]))
+        posted["gone"] = len(gone_lines)
+    if not hush:
+        for m in outages(db, getattr(res, "health", {}) or {}, now):
+            tg.send(m)
+            posted["outage"] = posted.get("outage", 0) + 1
+    every = QUIET_DIGEST_MIN if hush else digest_every_min
     last = storage.meta_get(db, "last_digest")
-    if first or last is None or now - datetime.fromisoformat(last) >= timedelta(minutes=digest_every_min - 5):
+    if first or last is None or now - datetime.fromisoformat(last) >= timedelta(minutes=every - 5):
         for m in digest(deals, now):
             tg.send(m)
             posted["digest"] += 1

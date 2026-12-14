@@ -106,3 +106,46 @@ def test_no_channel_yet_then_first_digest_immediately(tmp_path, capsys):
     tg = FakeTG()                                          # bot added 5 min later
     out = channel.run(db, res, NOW + timedelta(minutes=5), tg)
     assert out == {"new": 0, "digest": 1}
+
+
+def test_quiet_hours_kyiv():
+    night = NOW.replace(hour=23)            # 23:00 UTC = 01:00 Kyiv (winter, UTC+2)
+    assert channel.quiet(night) and not channel.quiet(NOW)
+    assert not channel.quiet(NOW.replace(hour=5))   # 07:00 Kyiv: posts resume
+
+
+def test_night_scan_posts_no_single_deals(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    tg = FakeTG()
+    channel.run(db, SimpleNamespace(opportunities=[], cross=[], health={}), NOW, tg)    # start + digest
+    tg.sent.clear()
+    night = NOW.replace(hour=23)
+    posted = channel.run(db, _res(), night, tg)
+    assert posted["new"] == 0 and not any("Нова" in m for m in tg.sent)
+
+
+def test_gone_deals_posted_once(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    tg = FakeTG()
+    empty = SimpleNamespace(opportunities=[], cross=[], health={})
+    channel.run(db, empty, NOW, tg)                                     # channel started
+    channel.run(db, _res(), NOW + timedelta(minutes=5), tg)             # announced as new
+    assert any("Нова" in m for m in tg.sent)
+    tg.sent.clear()
+    channel.run(db, empty, NOW + timedelta(minutes=10), tg)
+    assert sum("Більше не проходять" in m for m in tg.sent) == 1
+    tg.sent.clear()
+    channel.run(db, empty, NOW + timedelta(minutes=15), tg)
+    assert not any("Більше не проходять" in m for m in tg.sent)
+
+
+def test_outage_alert_after_30_min_and_recovery(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    bad, good = {"kalshi": {"ok": False, "error": "HTTP 503"}}, {"kalshi": {"ok": True}}
+    assert channel.outages(db, bad, NOW) == []
+    assert channel.outages(db, bad, NOW + timedelta(minutes=20)) == []
+    msgs = channel.outages(db, bad, NOW + timedelta(minutes=35))
+    assert len(msgs) == 1 and "35 хв" in msgs[0] and "503" in msgs[0]
+    assert channel.outages(db, bad, NOW + timedelta(minutes=40)) == []        # once per outage
+    assert channel.outages(db, good, NOW + timedelta(minutes=45)) == ["✅ kalshi знову працює"]
+    assert channel.outages(db, good, NOW + timedelta(minutes=50)) == []
