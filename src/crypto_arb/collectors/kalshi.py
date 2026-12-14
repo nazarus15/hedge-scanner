@@ -47,6 +47,17 @@ def list_series(http: Http) -> list[dict]:
     return http.get(f"{API}/series", params={"category": "Crypto"}).get("series") or []
 
 
+def _vol_usd(m: dict) -> float | None:
+    """24 h volume in USD: contracts x the YES mid (each contract trades YES at p against NO at 1 - p;
+    the smaller side bounds what a resting order on either side can catch)."""
+    n = fnum(m.get("volume_24h_fp"))
+    yb, ya = fnum(m.get("yes_bid_dollars")), fnum(m.get("yes_ask_dollars"))
+    if n is None:
+        return None
+    mid = ((yb or 0.0) + (ya or 1.0)) / 2.0
+    return n * min(mid, 1.0 - mid) if mid else 0.0
+
+
 def parse_market(m: dict, coin: str, series: str) -> Contract | None:
     st = m.get("strike_type")
     if st in ("less", "less_or_equal") and m.get("cap_strike") is not None:
@@ -65,6 +76,7 @@ def parse_market(m: dict, coin: str, series: str) -> Contract | None:
         url=f"https://kalshi.com/markets/{series.lower()}", yes_bid=yb if yb else None,
         yes_ask=ya if ya and ya < 1 else None, family=family_of(series),
         liquidity=fnum(m.get("open_interest_fp")),
+        volume_24h_usd=_vol_usd(m),
         tick=0.001 if "deci" in (m.get("price_level_structure") or "") else 0.01,
     )
 

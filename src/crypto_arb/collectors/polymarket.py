@@ -87,6 +87,7 @@ def parse_event(ev: dict, coin: str, family: str) -> list[Contract]:
             title=m.get("question", ""), url=url, yes_bid=fnum(m.get("bestBid")) or None,
             yes_ask=fnum(m.get("bestAsk")), no_token=no_token, family=family, fee_rate=rate,
             fee_exponent=float(fs.get("exponent", 1.0)), liquidity=fnum(m.get("liquidityNum")),
+            volume_24h_usd=fnum(m.get("volume24hr")),
             tick=float(m.get("orderPriceMinTickSize") or 0.01),
         ))
     return out

@@ -18,6 +18,7 @@ from .engine import (
     bet_fee_total,
     bet_maker_fee_rate,
     bet_spread_ok,
+    limit_cap,
     limit_price,
     pick_execution,
     sync_contract,
@@ -55,7 +56,7 @@ def bet_leg(c: Contract, side: str, f) -> tuple[float | None, object, bool]:
     """(price, fee fn, is limit) of buying `side`: a limit in a narrow two-sided book, else the ask."""
     bid, ask = (c.yes_bid, c.yes_ask) if side == "yes" else (c.no_bid, c.no_ask)
     lim = yes_limit(c) if side == "yes" else no_limit(c)
-    if f is not None and bet_spread_ok(bid, ask, f) and lim is not None:
+    if f is not None and bet_spread_ok(bid, ask, f) and lim is not None and limit_cap(c, lim, f) >= 5:
         return lim, bet_maker_fee_rate(c), True
     return ask, bet_fee_rate(c), False
 
@@ -114,6 +115,10 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
         if 1.0 - unit < cfg.cross_min_profit:
             return None
         flow = min(yes_asks[0].size if yes_asks else 0.0, no_asks[0].size if no_asks else 0.0)
+        if y_lim:
+            flow = min(flow, limit_cap(yes_c, ly, f))
+        if n_lim:
+            flow = min(flow, limit_cap(no_c, ln, f))
         n = float(int(min(flow, cfg.filters.max_capital_usd / unit)))
         if n < 5:
             return None

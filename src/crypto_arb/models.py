@@ -43,6 +43,7 @@ class Contract:
     fee_rate: float = 0.0              # venue fee parameters (fees.py)
     fee_exponent: float = 1.0
     liquidity: float | None = None
+    volume_24h_usd: float | None = None   # traded in the last 24 h, USD (Kalshi: contracts x mid price)
     tick: float = 0.01                 # price step of a limit order ($ per contract)
 
     @property

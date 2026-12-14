@@ -102,10 +102,18 @@ def option_spread_ok(o: OptionQuote, f: Filters) -> bool:
     return bool(o.bid and o.ask and (o.ask - o.bid) / o.ask <= f.maker_max_option_spread + 1e-9)
 
 
+def limit_cap(c: Contract, price: float, f: Filters) -> float:
+    """Most contracts a resting bet limit can expect to catch: a share of the 24 h volume (USD / price).
+    14.12: most Kalshi deals sat on markets with no trade in 24 h while the limit was sized at $2-9k."""
+    vol = c.volume_24h_usd or 0.0
+    return f.maker_volume_share * vol / price if price > 0 else 0.0
+
+
 def leg_quotes(c: Contract, o: OptionQuote, f: Filters):
     """Per-leg choice: a resting limit where the book is two-sided and narrow, else the best ask at market.
     Returns ((bet price, bet fee fn, bet is limit), (option price, option fee fn, option is limit))."""
-    if bet_spread_ok(c.no_bid, c.no_ask, f) and no_limit(c) is not None:
+    ln = no_limit(c)
+    if bet_spread_ok(c.no_bid, c.no_ask, f) and ln is not None and limit_cap(c, ln, f) >= _min_bet(c):
         bet = (no_limit(c), bet_maker_fee_rate(c), True)
     else:
         bet = (c.no_ask, bet_fee_rate(c), False)
@@ -226,6 +234,10 @@ def candidates(c: Contract, options: list[OptionQuote], f: Filters,
 
 # ---------- pricing one pair ----------
 
+def _min_bet(c: Contract) -> float:
+    return PM_MIN_SHARES if c.venue == "polymarket" else 1.0
+
+
 def _pm_round(n: float) -> float:
     return math.floor(n * 100.0 + 1e-9) / 100.0
 
@@ -276,6 +288,8 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
         flow_no = na[0][1] if na else 0.0
         flow_opt = (oa[0][1] if oa else (o.ask_size or 0.0)) * cov
         n_raw = min(flow_no, flow_opt, f.max_capital_usd / unit)
+        if bet_lim:
+            n_raw = min(n_raw, limit_cap(c, ln, f))
         if n_raw <= 0:
             return None, "no visible flow to fill a limit"
         n, q, why = _sizes(c, o, n_raw / cov, cov)

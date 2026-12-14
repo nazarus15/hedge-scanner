@@ -208,6 +208,7 @@ def test_binance_parse_synthetic():
 # ---------- engine ----------
 
 def contract(venue="polymarket", kind=TOUCH_DOWN, level=55000.0, yes_bid=0.13, yes_ask=0.14, days=30, **kw):
+    kw.setdefault("volume_24h_usd", 1e6)            # an actively traded market (limits can fill)
     return Contract(venue=venue, coin="BTC", kind=kind, level=level, window_start=NOW - timedelta(days=1),
                     window_end=NOW + timedelta(days=days), source=SRC_BINANCE_1M,
                     market_id=f"{venue}-{level}",
@@ -723,3 +724,13 @@ def test_deal_links_point_to_the_page_row(tmp_path):
                                          cross=[], rejected=[]))
     assert o.anchor.startswith("d-") and f"id={o.anchor}" in render(db)
     assert f"#{o.anchor}" in format_opportunity(o)
+
+
+def test_bet_limit_capped_by_24h_volume_else_market():
+    o = option()
+    thin = contract(volume_24h_usd=87.0)          # $87 a day: a limit at .86 catches <= 50.6 contracts
+    opp, _ = price_pair(thin, o, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, F0, NOW, "maker")
+    assert opp.leg_exec["bet"] == "limit" and opp.n_contracts == pytest.approx(0.5 * 87 / 0.86, abs=0.01)
+    dead = contract(volume_24h_usd=0.0)           # nothing traded: the bet is bought at the ask
+    opp, _ = price_pair(dead, o, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, F0, NOW, "maker")
+    assert opp.leg_exec["bet"] == "market" and opp.cost_bet / opp.n_contracts == 0.87

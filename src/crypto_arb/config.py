@@ -25,6 +25,7 @@ class Filters:
     touch_exit_haircut: float = 0.01
     exit_iv_factor: float = 0.7             # touch exit: time value at 70 % of today's IV (0: intrinsic)
     candidates_per_contract: int = 5
+    maker_volume_share: float = 0.5         # a bet limit catches at most this share of the 24 h volume
     maker_max_bet_spread: float = 0.03      # maker: NO/YES ask - bid at most 3c, else a limit rarely fills
     maker_max_option_spread: float = 0.15   # maker: option (ask - bid) / ask at most 15 %
 

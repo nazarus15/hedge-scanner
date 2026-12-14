@@ -79,6 +79,7 @@ filters:
   exit_iv_factor: 0.7        # ... or, if more, at its time value at the latest touch (deadline), IV x0.7, minus half spread
   maker_max_bet_spread: 0.03     # limit orders only where the bet spread is <= 3c (else they rarely fill)
   maker_max_option_spread: 0.15  # ... and the option spread is <= 15 % of the ask, with a bid present
+  maker_volume_share: 0.5        # a bet limit is sized to <= 50 % of the market's 24 h volume (none: market order)
   candidates_per_contract: 5 # options per contract priced with full books (best one + alternatives + combined)
 
 cross_venue:                 # Polymarket ↔ Kalshi, same coin / direction / level / deadline day
