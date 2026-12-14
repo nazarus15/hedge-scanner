@@ -12,6 +12,7 @@ from .http import Http, VenueUnavailable
 from .models import Contract, Level, OptionQuote
 
 log = logging.getLogger(__name__)
+OPTION_BOOKS = {"deribit": deribit.book, "okx": okx.book}   # both sides: R2 sells a leg
 OPTION_ASKS = {"deribit": deribit.asks, "okx": okx.asks, "bybit": bybit.asks, "binance": binance.asks}
 
 
@@ -121,6 +122,17 @@ class LiveVenues:
         if o.key not in self._opt:
             self._opt[o.key] = OPTION_ASKS[o.venue](self.http, o)
         return self._opt[o.key]
+
+    def opt_book(self, o: OptionQuote) -> tuple[list[Level], list[Level]]:
+        """(asks, bids) of a Deribit/OKX option, cached for the scan."""
+        k = "book:" + o.key
+        if k not in self._cache:
+            self._cache[k] = OPTION_BOOKS[o.venue](self.http, o)
+        return self._cache[k]
+
+    def digitals(self, coin: str, close, health: dict) -> list[Contract]:
+        """Kalshi "above X at <close>" markets (R2)."""
+        return self._run("kalshi", health, kalshi.discover_digital, self.http, coin, close)
 
     def status(self, venue: str, market_id: str) -> dict:
         mod = polymarket if venue == "polymarket" else kalshi

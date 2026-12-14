@@ -153,6 +153,7 @@ class Opportunity:
     execution: str = "taker"        # maker: both legs as resting limit orders; taker: walk the asks
     taker_ref: dict | None = None   # maker mode: the same trade done at market, for comparison
     leg_exec: dict | None = None    # maker mode: {"bet": "limit"|"market", "opt": ...} chosen per leg
+    short_option: OptionQuote | None = None   # digital_spread: the sold leg of the vertical spread
     reject: str = ""               # why it failed the filters (rejected list only)
     since: str | None = None        # ISO time of the first scan in the current unbroken run of scans
 
@@ -173,6 +174,8 @@ class Opportunity:
     @property
     def key(self) -> str:
         second = self.option.key if self.option else (self.other_contract.key if self.other_contract else "")
+        if self.short_option:
+            second += "/" + self.short_option.key
         return f"{self.strategy}|{self.contract.key}|{second}"
 
     @property

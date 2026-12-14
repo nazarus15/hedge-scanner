@@ -74,9 +74,15 @@ def _tick(i: dict, price: float | None) -> float:
 
 
 def asks(http: Http, q: OptionQuote) -> list[Level]:
+    return book(http, q)[0]
+
+
+def book(http: Http, q: OptionQuote) -> tuple[list[Level], list[Level]]:
+    """(asks, bids) in USD per coin and coin units, best first."""
     d = http.get(f"{API}/get_order_book", params={"instrument_name": q.instrument, "depth": 20})["result"]
     mult = q.index if q.settlement == "inverse" else 1.0
-    return [Level(float(p) * mult, float(a)) for p, a in d.get("asks") or []]
+    return ([Level(float(p) * mult, float(a)) for p, a in d.get("asks") or []],
+            [Level(float(p) * mult, float(a)) for p, a in d.get("bids") or []])
 
 
 def index_price(http: Http, index_name: str) -> float | None:

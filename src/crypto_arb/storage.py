@@ -58,12 +58,13 @@ def save_run(db: sqlite3.Connection, res) -> int:
         q = "SELECT key, data FROM opportunities WHERE run_id = ? AND passed = 1"
         for r in db.execute(q, (prev["id"],)):
             since[r["key"]] = json.loads(r["data"]).get("since") or prev["ts"]
-    for o in res.opportunities + res.cross:
+    for o in res.opportunities + res.cross + getattr(res, "digital", []):
         o.since = since.get(o.key) or iso(res.started)
     cur = db.execute("INSERT INTO runs(ts, stats, health, spots) VALUES (?,?,?,?)",
                      (iso(res.started), dumps(res.stats), dumps(res.health), dumps(res.spots)))
     run_id = cur.lastrowid
-    rows = [(o, 1) for o in res.opportunities + res.cross] + [(o, 0) for o in res.rejected]
+    good = res.opportunities + res.cross + getattr(res, "digital", [])
+    rows = [(o, 1) for o in good] + [(o, 0) for o in res.rejected]
     for o, passed in rows:
         db.execute("INSERT OR REPLACE INTO opportunities VALUES (?,?,?,?,?,?,?,?,?)",
                    (run_id, o.key, o.strategy, o.coin, o.apr, o.min_profit, o.capital, passed,

@@ -340,6 +340,30 @@ def _cross_cards(opps: list[dict]) -> str:
     return "".join(out) or "<div class=empty>Зараз немає пар, що проходять фільтри.</div>"
 
 
+def _digital_cards(opps: list[dict]) -> str:
+    out = []
+    for o in opps:
+        c, lo, sh = o["contract"], o["option"], o["short_option"]
+        bet = o["legs"][0]["outcome"]
+        steps = [
+            f"Купи <b>{bet}</b> на <a href='{escape(c['url'])}' target=_blank>Kalshi</a> — "
+            f"{o['n_contracts']:,.0f} × {o['cost_bet'] / o['n_contracts']:.3f}",
+            f"Купи <b>{escape(lo['opt_type'])}</b> {escape(lo['instrument'])} на {_v(lo['venue'])} — "
+            f"{o['option_qty']:g} × ${o['legs'][1]['limit_price']:,.2f}",
+            f"Продай <b>{escape(sh['opt_type'])}</b> {escape(sh['instrument'])} — "
+            f"{o['option_qty']:g} × ${o['legs'][2]['limit_price']:,.2f}",
+        ]
+        detail = _plan(o) + "<div class=books>" + "".join([
+            _book(f"{bet} Kalshi — продавці", o.get("book_bet", []), o["n_contracts"], "{:.3f}", "{:,.0f}"),
+            _book(f"{lo['instrument']} — продавці", o.get("book_opt", []), o["option_qty"], "${:,.2f}", "{:,.4g}"),
+            _book(f"{sh['instrument']} — покупці", o.get("book_bet_bids", []), o["option_qty"], "${:,.2f}",
+                  "{:,.4g}"),
+        ]) + "</div>"
+        out.append(_card(dict(o, contract=dict(c, kind="touch_up")), steps, " · за будь-якої ціни на "
+                         f"{_ts(c['window_end'])} UTC", detail, "Коротка нога потребує маржі на біржі опціонів."))
+    return "".join(out)
+
+
 def _near_rows(opps: list[dict]) -> str:
     rows = "".join(
         f"<tr><td class=l>{escape(o['coin'])} {'↓' if o['contract']['kind'] == 'touch_down' else '↑'}"
@@ -429,6 +453,9 @@ GLOSSARY = """<p>Кожна угода — дві покупки, які раз�
 пут (для рівня вниз) або кол (для рівня вгору). Не торкнулось — виграє NO. Торкнулось — NO програє, але опціон
 у грошах, і його продаємо. «Гарантовано щонайменше» — гірший із двох випадків мінус ризик днів без покриття.</p>
 <p><b>Між майданчиками.</b> Та сама подія на Polymarket і Kalshi: YES на одному + NO на іншому дешевше за $1.</p>
+<p><b>Ставка проти спреду.</b> Kalshi «BTC вище X о 08:00 UTC» і опціонний спред, що спливає тієї ж
+миті: NO + кол-спред нижче X (або YES + пут-спред вище X) виплачують щонайменше стільки ж за будь-якої ціни.
+З'являється лише близько 07:00–08:00 UTC, коли Kalshi виставляє ринок на цю годину.</p>
 <p><b>ліміт / маркет.</b> Ліміт — ставимо ордер і чекаємо продавця (дешевше, але може не виконатись).
 Маркет — забираємо з книги одразу.</p>
 <p><b>APR</b> — прибуток у річних відсотках від капіталу. <b>H*</b> — рівень, до якого опціон ще можна продати
@@ -444,12 +471,13 @@ def render(db) -> str:
         hedges = [o for o in opps if o["strategy"] == "reverse_hedge" and o["passed"]]
         near = [o for o in opps if o["strategy"] == "reverse_hedge" and not o["passed"]]
         cross = [o for o in opps if o["strategy"] == "cross_venue"]
+        digital = [o for o in opps if o["strategy"] == "digital_spread"]
         mode = next((o.get("execution", "taker") for o in opps), "maker")
         health = json.loads(run["health"] or "{}")
         stats = json.loads(run["stats"] or "{}")
         spots = json.loads(run["spots"] or "{}")
-        status = _status(run, health, len(hedges) + len(cross))
-        coins = sorted({o["coin"] for o in hedges + cross})
+        status = _status(run, health, len(hedges) + len(cross) + len(digital))
+        coins = sorted({o["coin"] for o in hedges + cross + digital})
         bar = ("<div class=bar><button class=on onclick='flt(this)' data-c=''>Усі</button>" + "".join(
             f"<button onclick='flt(this)' data-c='{escape(c)}'>{escape(c)}</button>" for c in coins) + "</div>"
             if len(coins) > 1 else "")
@@ -478,6 +506,8 @@ def render(db) -> str:
                 + _hedge_cards(hedges)
                 + f"<h2>Між майданчиками</h2><p class=sub>Polymarket ↔ Kalshi, та сама подія · {len(cross)}</p>"
                 + _cross_cards(cross)
+                + (f"<h2>Ставка проти спреду</h2><p class=sub>«Вище X о 08:00 UTC» на Kalshi + опціонний спред "
+                   f"з тією самою експірацією · {len(digital)}</p>" + _digital_cards(digital) if digital else "")
                 + "<h2>Ще</h2>"
                 + _more(f"Майже пройшли ({len(near)})", _near_rows(near[:15]))
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))

@@ -21,7 +21,18 @@ def _usd(x: float) -> str:
 def format_opportunity(o: Opportunity) -> str:
     c = o.contract
     arrow = "↓" if c.kind == TOUCH_DOWN else "↑"
-    if o.strategy == "cross_venue":
+    if o.strategy == "digital_spread":
+        lo, sh = o.option, o.short_option
+        lines = [
+            f"🎯 Ставка vs спред {o.coin} вище {c.level:,.6g} о {c.window_end:%d.%m %H:%M} UTC",
+            f"1) {o.legs[0].outcome} Kalshi: {o.n_contracts:,.0f} × {_usd(o.cost_bet / o.n_contracts)}"
+            f" (+fee {_usd(o.fee_bet)})",
+            f"2) купити {lo.venue} {lo.instrument}, 3) продати {sh.instrument}: {o.option_qty:g} монет, "
+            f"нетто {_usd(o.cost_option)} (+fee {_usd(o.fee_option)})",
+            f"Капітал {_usd(o.capital)} · гарантовано {_usd(o.min_profit)} за будь-якої ціни · маржа окремо",
+            c.url,
+        ]
+    elif o.strategy == "cross_venue":
         oc = o.other_contract
         lines = [
             f"🔀 Крос-арбітраж {o.coin} {arrow}{c.level:g} · APR {o.apr:.0%}",

@@ -50,10 +50,16 @@ def parse(coin: str, instruments: list[dict], tickers: list[dict], summary: list
 
 
 def asks(http: Http, q: OptionQuote) -> list[Level]:
+    return book(http, q)[0]
+
+
+def book(http: Http, q: OptionQuote) -> tuple[list[Level], list[Level]]:
+    """(asks, bids) in USD per coin and coin units, best first."""
     d = http.get(f"{API}/market/books", params={"instId": q.instrument, "sz": 20})["data"][0]
     unit = q.contract_unit
     mult = q.index if q.settlement == "inverse" else 1.0
-    return [Level(float(a[0]) * mult, float(a[1]) * unit) for a in d.get("asks") or []]
+    side = lambda k: [Level(float(a[0]) * mult, float(a[1]) * unit) for a in d.get(k) or []]  # noqa: E731
+    return side("asks"), side("bids")
 
 
 def spot_usdt(http: Http, coins: list[str]) -> dict[str, float]:

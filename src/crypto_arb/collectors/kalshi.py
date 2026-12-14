@@ -8,6 +8,8 @@ counted from the strike's open_time; short wicks on one exchange do not count. N
 from __future__ import annotations
 
 import re
+from dataclasses import replace
+from datetime import datetime
 
 from ..http import Http
 from ..models import SRC_CF_TRIMMED, TOUCH_DOWN, TOUCH_UP, Contract, Level
@@ -132,3 +134,19 @@ def parse_status(m: dict) -> dict:
     closed = m.get("status") not in (None, "active", "open")
     return {"closed": closed, "yes_won": {"yes": True, "no": False}.get(result),
             "yes_bid": fnum(m.get("yes_bid_dollars"))}
+
+
+def discover_digital(http: Http, coin: str, close: datetime) -> list[Contract]:
+    """R2: KX<COIN>D "above X at <time>" markets that close exactly at `close` (an option expiry).
+
+    Settles on the 60-second average of the CF Benchmarks BRTI before the close time, not on a touch:
+    `kind` stays TOUCH_UP (strike_type greater) and `family` is "digital"."""
+    ts = int(close.timestamp())
+    d = http.get(f"{API}/markets", params={"series_ticker": f"KX{coin}D", "status": "open", "limit": 200,
+                                           "min_close_ts": ts - 60, "max_close_ts": ts + 60})
+    out = []
+    for m in d.get("markets") or []:
+        c = parse_market(m, coin, f"KX{coin}D")
+        if c and c.kind == TOUCH_UP and abs((c.window_end - close).total_seconds()) <= 60:
+            out.append(replace(c, family="digital", source="cf_brti_60s_avg"))
+    return out

@@ -494,6 +494,7 @@ class ScanResult:
     started: datetime
     opportunities: list[Opportunity] = field(default_factory=list)
     rejected: list[Opportunity] = field(default_factory=list)   # priced but below thresholds (top by APR)
+    digital: list[Opportunity] = field(default_factory=list)    # R2: digital vs option spread (display only)
     cross: list[Opportunity] = field(default_factory=list)
     health: dict[str, dict] = field(default_factory=dict)  # venue -> {"ok", "n", "error"}
     spots: dict[str, float] = field(default_factory=dict)
@@ -523,6 +524,21 @@ def vol_gap(c: Contract, options: list[OptionQuote], spot: float, now: datetime)
             "opt": f"{o.venue} {o.instrument}", "ratio": bv / o.mark_iv}
 
 
+def _r2(coin: str, options: list[OptionQuote], venues, f: Filters, now: datetime, health: dict) -> list:
+    """R2 for the option expiries of the next 26 hours that have an exactly matching Kalshi digital."""
+    from . import r2
+
+    opts = [o for o in options if o.venue in ("deribit", "okx")]
+    out = []
+    for exp in sorted({o.expiry for o in opts if now < o.expiry <= now + timedelta(hours=26)}):
+        cs = venues.digitals(coin, exp, health)
+        try:
+            out += r2.scan_coin(cs, opts, venues, f.r2_buffer, now)
+        except Exception as e:  # noqa: BLE001 - R2 must not stop the scan
+            log.warning("r2 %s %s: %s", coin, exp, e)
+    return out
+
+
 def best_per_contract(opps: list[Opportunity]) -> list[Opportunity]:
     best: dict[str, Opportunity] = {}
     for o in opps:
@@ -544,6 +560,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     priced: list[Opportunity] = []
     st = {"contracts": 0, "options": 0, "pairs_checked": 0, "pairs_priced": 0}
     gaps: list[dict] = []
+    digital: list[Opportunity] = []
     for coin, spec in cfg.coins.items():
         contracts = venues.contracts(coin, spec, res.health)
         options = venues.options(coin, spec, res.health)
@@ -602,6 +619,8 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
                 top = max(mine, key=lambda x: x.apr)
                 top.alternatives = alternatives_of(top, mine)
                 top.combined = combine(c, books, no_book, f, now)
+        if spec.get("kalshi") and hasattr(venues, "digitals"):
+            digital += _r2(coin, options, venues, f, now, res.health)
     best = best_per_contract(priced)
     res.opportunities = [o for o in best if passes(o, f) is None]
     res.rejected = [o for o in best if passes(o, f) is not None][:30]
@@ -609,6 +628,8 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
         o.reject = passes(o, f) or ""
     res.cross = [o for o in cross_venue(res.contracts, venues, cfg, now) if passes(o, f) is None]
     st["cross"] = len(res.cross)
+    res.digital = sorted((o for o in digital if passes(o, f) is None), key=lambda o: -o.min_profit)
+    st["digital"] = len(res.digital)
     gaps.sort(key=lambda g: -g["ratio"])
     st["vol_gaps"] = gaps[:12] + [g for g in gaps[-12:] if g not in gaps[:12]]   # both ends
     res.stats = st

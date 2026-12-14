@@ -31,7 +31,7 @@ MAX_NEW_PER_RUN = 8
 def openable(res) -> list[Opportunity]:
     """Deals that pass the filters now: reverse hedges and safe-direction cross pairs, best APR first."""
     cross = [o for o in res.cross if o.contract.venue == "polymarket"]
-    return sorted(res.opportunities + cross, key=lambda o: -o.apr)
+    return sorted(res.opportunities + cross + getattr(res, "digital", []), key=lambda o: -o.apr)
 
 
 def one_line(o: Opportunity) -> str:
@@ -40,6 +40,11 @@ def one_line(o: Opportunity) -> str:
     le = o.leg_exec or {}
     mode = ("маркет" if o.execution != "maker" else
             "ліміт" if set(le.values()) <= {"limit"} else "ліміт+маркет")
+    if o.strategy == "digital_spread":
+        return (f"🎯 {o.coin} вище {c.level:,.6g} о {c.window_end:%d.%m %H:%M} · "
+                f"{o.legs[0].outcome} kalshi + {o.option.opt_type}-спред {o.option.venue} · "
+                f"кап ${o.capital:,.0f} · "
+                f"мін ${o.min_profit:,.2f}")
     if o.strategy == "cross_venue":
         legs = f"YES {c.venue} + NO {o.other_contract.venue}"
         icon = "🔀"
