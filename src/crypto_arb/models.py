@@ -153,6 +153,7 @@ class Opportunity:
     execution: str = "taker"        # maker: both legs as resting limit orders; taker: walk the asks
     taker_ref: dict | None = None   # maker mode: the same trade done at market, for comparison
     leg_exec: dict | None = None    # maker mode: {"bet": "limit"|"market", "opt": ...} chosen per leg
+    reject: str = ""               # why it failed the filters (rejected list only)
     since: str | None = None        # ISO time of the first scan in the current unbroken run of scans
 
     @property

@@ -477,7 +477,8 @@ def test_page_has_expandable_details_with_books(tmp_path):
                    {o1.key: [Level(900.0, 0.2)], o2.key: [Level(480.0, 20)]})
     storage.save_run(db, scan(cfg(), v, NOW))
     html = render(db)
-    assert "tr class=det hidden" in html and "onclick='tg(this,event)'" in html
+    # deal cards (2026-12 redesign): the books sit behind a collapsed «Детальніше»
+    assert "<div class=card" in html and "<details><summary>Детальніше" in html and "Копіювати план" in html
     assert "продавці (ми купуємо)" in html and "покупці (вихід зі ставки)" in html
     assert "class='take'" in html or "class='part'" in html
     assert "Усі прибуткові рівні стакана" in html and "всіх опціонів разом" in html

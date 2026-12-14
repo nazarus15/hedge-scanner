@@ -479,11 +479,11 @@ def combine(c: Contract, books: list[tuple[OptionQuote, list[Level]]], no_asks: 
 
 def passes(opp: Opportunity, f: Filters) -> str | None:
     if opp.capital < f.min_capital_usd:
-        return "capital below minimum"
+        return f"капітал менший за ${f.min_capital_usd:,.0f}"
     if opp.min_profit < f.min_profit_usd:
-        return "min profit below threshold"
+        return f"прибуток менший за ${f.min_profit_usd:,.0f}"
     if opp.apr < f.min_apr:
-        return "APR below threshold"
+        return f"APR менший за {f.min_apr:.0%}"
     return None
 
 
@@ -605,6 +605,8 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     best = best_per_contract(priced)
     res.opportunities = [o for o in best if passes(o, f) is None]
     res.rejected = [o for o in best if passes(o, f) is not None][:30]
+    for o in res.rejected:
+        o.reject = passes(o, f) or ""
     res.cross = [o for o in cross_venue(res.contracts, venues, cfg, now) if passes(o, f) is None]
     st["cross"] = len(res.cross)
     gaps.sort(key=lambda g: -g["ratio"])
