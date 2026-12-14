@@ -50,6 +50,23 @@ def _ts(s: str) -> str:
     return datetime.fromisoformat(s).strftime("%d.%m %H:%M")
 
 
+def _date(s: str) -> str:
+    """Deadline: day and month, with the year when it is not this year's."""
+    d = datetime.fromisoformat(s)
+    return d.strftime("%d.%m %H:%M") if d.year == datetime.now(UTC).year else d.strftime("%d.%m.%Y")
+
+
+FAMILY_UA = {"daily": "денна", "weekly": "тижнева", "monthly": "місячна", "yearly": "річна", "dated": "до дати"}
+
+
+def _exec(o: dict) -> str:
+    """Badge: how this deal is bought (limit / limit + market / market)."""
+    le = o.get("leg_exec") or {}
+    if o.get("execution") != "maker":
+        return "<span class=muted>маркет</span>"
+    return "<span class=good>ліміт</span>" if set(le.values()) <= {"limit"} else "<span>ліміт+маркет</span>"
+
+
 def _usd0(x: float) -> str:
     return f"${x:,.0f}" if abs(x) >= 100 else f"${x:,.2f}"
 
@@ -206,7 +223,8 @@ def _hedge_rows(opps: list[dict]) -> str:
         rows.append(_row(
             f"<td class=l><b>{escape(o['coin'])} {arrow}{c['level']:,.6g}</b><br>"
             f"<a href='{escape(c['url'])}' target=_blank>{escape(c['venue'])}</a> "
-            f"<small>{escape(c['family'])} до {_ts(c['window_end'])}</small></td>"
+            f"<small>{FAMILY_UA.get(c['family'], escape(c['family']))} до {_date(c['window_end'])} · "
+            f"{_exec(o)}</small></td>"
             f"<td>{_f(1 - (o['cost_bet'] / o['n_contracts']), '{:.3f}')}</td>"
             f"<td class=l>{escape(op.get('venue', ''))} {escape(op.get('instrument', ''))}<br>"
             f"<small>IV {_f(o['option_iv'], '{:.0%}')} · σ ставки {_f(o['bet_vol'], '{:.0%}')}</small></td>"
@@ -234,7 +252,7 @@ def _cross_rows(opps: list[dict]) -> str:
         rows.append(_row(
             f"<td class=l><b>{escape(o['coin'])} {arrow}{c['level']:,.6g}</b> "
             f"{'<span class=warn>ризиковий напрям</span>' if risky else '<span class=good>безпечний напрям</span>'}"
-            f"</td><td class=l>YES <a href='{escape(c['url'])}' target=_blank>{escape(c['venue'])}</a> "
+            f"<br><small>до {_date(c['window_end'])} · {_exec(o)}</small></td><td class=l>YES <a href='{escape(c['url'])}' target=_blank>{escape(c['venue'])}</a> "
             f"{o['cost_bet'] / o['n_contracts']:.3f} + NO <a href='{escape(oc['url'])}' target=_blank>"
             f"{escape(oc['venue'])}</a> {o['cost_option'] / o['n_contracts']:.3f}</td>"
             f"<td>{o['n_contracts']:,.0f}</td><td>{_f(o['capital'], '${:,.0f}')}</td>"
