@@ -477,8 +477,8 @@ def test_page_has_expandable_details_with_books(tmp_path):
                    {o1.key: [Level(900.0, 0.2)], o2.key: [Level(480.0, 20)]})
     storage.save_run(db, scan(cfg(), v, NOW))
     html = render(db)
-    # deal cards (2026-12 redesign): the books sit behind a collapsed «Детальніше»
-    assert "<div class=card" in html and "<details><summary>Детальніше" in html and "Копіювати план" in html
+    # expandable rows: steps, copy button and books behind a click
+    assert "tr class=det hidden" in html and "onclick='tg(this,event)'" in html and "Копіювати план" in html
     assert "продавці (ми купуємо)" in html and "покупці (вихід зі ставки)" in html
     assert "class='take'" in html or "class='part'" in html
     assert "Усі прибуткові рівні стакана" in html and "всіх опціонів разом" in html
@@ -680,7 +680,7 @@ def test_deal_lifetime_carried_across_scans(tmp_path):
     assert o.since == storage.iso(t0 + timedelta(minutes=20))     # a new streak after the gap
     lt = storage.lifetimes(db, 3)
     assert lt["n"] == 1 and lt["median_min"] == 10.0 and lt["single_share"] == 0
-    assert "class=new" in render(db)                              # reappeared in the last scan: «нова»
+    assert "tag new" in render(db)                              # reappeared in the last scan: «нова»
 
 
 def test_kalshi_series_autodiscovery_keeps_only_one_touch():
@@ -760,3 +760,10 @@ def test_prune_slims_old_runs_but_keeps_lifetimes(tmp_path):
     assert "vol_gaps" not in db.execute("SELECT stats FROM runs ORDER BY id LIMIT 1").fetchone()[0]
     assert storage.lifetimes(db, 3) == before
     assert "Зворотний хедж" in render(db)
+
+
+def test_contract_already_touched_is_skipped():
+    """SOL ↓55 at NO .001 (14.12): the dip already happened, the touch branch (sell the put at H) is gone."""
+    f = Filters()
+    assert contract_ok(contract(yes_bid=0.999, yes_ask=1.0), 60000.0, f, NOW) is not None
+    assert contract_ok(contract(yes_bid=0.5, yes_ask=0.51), 60000.0, f, NOW) is None

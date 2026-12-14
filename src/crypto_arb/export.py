@@ -3,79 +3,103 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 
 from . import storage
 
+FONTS = ('<link rel=preconnect href="https://fonts.gstatic.com" crossorigin><link rel=stylesheet '
+         'href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:'
+         'wght@400;500&display=swap">')
+
 CSS = """
-:root{--bg:#fff;--fg:#1d1d1f;--mute:#6e6e73;--card:#f5f5f7;--line:#d2d2d7;--acc:#0066cc;--good:#1d8a3a;
---bad:#d70015;--warn:#b25000;--hl:#e8f0fe;--take:#e3f4e8;--part:#fff4d6;--ours:#e8f0fe}
-@media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f5f5f7;--mute:#98989d;--card:#1c1c1e;--line:#38383a;
---acc:#2997ff;--good:#30d158;--bad:#ff453a;--warn:#ffb340;--hl:#0a2a4d;--take:#0f2e1a;--part:#3a2f0a;--ours:#0a2a4d}}
+:root{--bg:#0a0d13;--panel:#10141c;--panel2:#151a24;--line:#1f2633;--fg:#e7eaf0;--mute:#8a93a5;--dim:#5d6678;
+--acc:#5b9dff;--good:#2fd07e;--goodbg:rgba(47,208,126,.12);--bad:#ff5c5c;--badbg:rgba(255,92,92,.12);
+--warn:#f5b843;--warnbg:rgba(245,184,67,.12);--accbg:rgba(91,157,255,.12);
+--take:rgba(47,208,126,.14);--part:rgba(245,184,67,.14);--ours:rgba(91,157,255,.18)}
 *{box-sizing:border-box}
-body{font:17px/1.47 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;
-margin:0;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
-main{max-width:860px;margin:0 auto;padding:56px 22px 80px}
-h1{font-size:44px;line-height:1.08;font-weight:600;letter-spacing:-.02em;margin:0}
-h2{font-size:28px;font-weight:600;letter-spacing:-.01em;margin:64px 0 6px}
-h4{font-size:15px;margin:18px 0 6px}
-.lead{font-size:21px;color:var(--mute);margin:10px 0 0}
-.status{color:var(--mute);font-size:15px;margin:22px 0 0}
-.sub{color:var(--mute);font-size:15px;margin:0 0 22px}
+body{font:13px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);
+color:var(--fg);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1,"cv11" 1}
+main{max-width:1320px;margin:0 auto;padding:20px 20px 48px}
+.mono,code{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:12px}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
-small,.muted{color:var(--mute)}
+.muted,small{color:var(--mute)}.dim{color:var(--dim)}
 .good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
-.bar{display:flex;flex-wrap:wrap;gap:8px;margin:28px 0 0}
-.bar button{font:inherit;font-size:14px;border:0;border-radius:980px;padding:6px 14px;background:var(--card);
-color:var(--fg);cursor:pointer}.bar button.on{background:var(--fg);color:var(--bg)}
-.card{background:var(--card);border-radius:18px;padding:24px 26px;margin:14px 0;transition:box-shadow .3s}
-.card.hl{box-shadow:0 0 0 3px var(--acc)}
-.top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap}
-.name{font-size:21px;font-weight:600}
-.meta{color:var(--mute);font-size:14px}
-.new{color:var(--acc);font-weight:600}
-.cp{font:inherit;font-size:15px;border:0;background:none;color:var(--acc);cursor:pointer;padding:0;margin-left:18px}
-.big{font-size:40px;font-weight:600;letter-spacing:-.02em;line-height:1.1;margin:14px 0 2px}
-.facts{color:var(--mute);font-size:15px}
-ol.steps{margin:16px 0 0;padding-left:22px}ol.steps li{margin:4px 0}
-.tag{font-size:12px;border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:6px;color:var(--mute)}
-details>summary{cursor:pointer;color:var(--acc);font-size:15px;margin-top:14px;list-style:none}
-details>summary::-webkit-details-marker{display:none}
-details.more>summary{font-size:19px;font-weight:600;color:var(--fg);margin:0;padding:18px 0;
-border-top:1px solid var(--line)}
-details.more>summary::after{content:" ›";color:var(--mute)}details.more[open]>summary::after{content:" ⌄"}
-.empty{background:var(--card);border-radius:18px;padding:28px;color:var(--mute);text-align:center}
-.x{overflow-x:auto;margin-top:8px}
-table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th{color:var(--mute);font-weight:500}
-td.l,th.l{text-align:left;white-space:normal}
-tr.row{cursor:pointer}tr.row td.tg{color:var(--acc);width:1%}tr.det>td{text-align:left;white-space:normal;padding:12px}
-.books{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
-.book{flex:1 1 300px;min-width:260px;border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--bg)}
-.book h4{margin:0 0 4px;font-size:13px}.book table{font-size:12px}.book td,.book th{padding:2px 6px}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+padding-bottom:14px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;font-weight:700;letter-spacing:-.01em;margin:0}h1 span{color:var(--mute);font-weight:500}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:6px;background:var(--panel2);
+border:1px solid var(--line);color:var(--mute);font-size:12px;white-space:nowrap}
+.chip b{color:var(--fg);font-weight:600}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--good);display:inline-block}.dot.bad{background:var(--bad)}
+.ticker{color:var(--mute);font-size:12px;margin:10px 0 0}.ticker b{color:var(--fg);font-weight:500}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0 4px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi .l{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.kpi .v{font-size:22px;font-weight:600;margin-top:2px;letter-spacing:-.01em}
+.bar{display:flex;gap:6px;margin:14px 0 0;flex-wrap:wrap}
+.bar button{font:inherit;font-size:12px;font-weight:500;padding:4px 11px;border-radius:6px;cursor:pointer;
+background:var(--panel2);color:var(--mute);border:1px solid var(--line)}
+.bar button.on{background:var(--accbg);color:var(--acc);border-color:rgba(91,157,255,.4)}
+section{margin-top:22px}
+h2{font-size:14px;font-weight:600;margin:0 0 8px;display:flex;align-items:baseline;gap:10px}
+h2 .n{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:0 7px;font-size:12px;
+color:var(--fg)}h2 small{font-weight:400}
+.tbl{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.05em;text-align:right;
+padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--panel)}
+td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;vertical-align:top}
+tr:last-child>td{border-bottom:0}
+td.l,th.l{text-align:left}td.w{white-space:normal}
+tr.row{cursor:pointer;transition:background .12s}tr.row:hover>td{background:var(--panel2)}
+tr.row.open>td{background:var(--panel2)}tr.row td.tg{color:var(--dim);width:1%}
+tr.row.open td.tg{color:var(--acc)}tr.hl>td{background:var(--accbg)!important}
+tr.det>td{background:#0d1118;text-align:left;white-space:normal;padding:14px 16px}
+.deal{font-weight:600;font-size:13px}.sub{color:var(--mute);font-size:12px;margin-top:2px}
+.tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:500;
+background:var(--panel2);color:var(--mute);border:1px solid var(--line);margin-left:4px;vertical-align:1px}
+.tag.lim{color:var(--acc);background:var(--accbg);border-color:transparent}
+.tag.new{color:var(--acc);background:var(--accbg);border-color:transparent}
+.tag.risk{color:var(--warn);background:var(--warnbg);border-color:transparent}
+.pill{display:inline-block;min-width:68px;padding:2px 8px;border-radius:6px;font-weight:600}
+.pill.good{background:var(--goodbg)}.pill.bad{background:var(--badbg)}
+.apr{font-weight:600}
+.empty{padding:18px;color:var(--mute);text-align:center}
+.steps{margin:0 0 12px;padding-left:18px}.steps li{margin:2px 0}
+.cp{font:inherit;font-size:12px;cursor:pointer;background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+border-radius:6px;padding:3px 10px;margin-bottom:10px}
+.books{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.book{flex:1 1 300px;min-width:260px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel)}
+.book h4{margin:0 0 4px;font-size:12px;font-weight:600}.book td,.book th{padding:3px 6px;font-size:12px}
+.book th{background:none}h4{font-size:12px;font-weight:600;margin:14px 0 6px;color:var(--mute)}
 tr.take td{background:var(--take)}tr.ours td{background:var(--ours);color:var(--acc);font-weight:600}
 tr.part td{background:var(--part)}
-.plan td,.plan th{padding:3px 6px;font-size:12px}
-.foot{color:var(--mute);font-size:13px;margin-top:64px;border-top:1px solid var(--line);padding-top:16px}
-@media (max-width:600px){main{padding:32px 16px 60px}h1{font-size:32px}.big{font-size:32px}
-.card{padding:18px}h2{font-size:24px;margin-top:44px}}
+.plan td,.plan th{padding:4px 8px;font-size:12px}
+details.more{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-top:10px}
+details.more>summary{cursor:pointer;padding:11px 14px;font-weight:600;list-style:none;display:flex;gap:8px}
+details.more>summary::-webkit-details-marker{display:none}
+details.more>summary::before{content:"▸";color:var(--dim)}details.more[open]>summary::before{content:"▾"}
+details.more>div{padding:0 14px 14px}
+.foot{color:var(--dim);font-size:12px;margin-top:28px}
+@media (max-width:760px){main{padding:14px 10px 40px}.kpis{grid-template-columns:repeat(2,1fr)}
+td,th{padding:7px 8px}.hide-s{display:none}.kpi .v{font-size:18px}.kpi{padding:10px}h1{font-size:16px}}
 """
 
 JS = """
-function tg(r,e){if(e&&e.target.closest('a'))return;const d=r.nextElementSibling;d.hidden=!d.hidden;
+function tg(r,e){if(e&&e.target.closest('a,button'))return;const d=r.nextElementSibling;d.hidden=!d.hidden;
 r.classList.toggle('open')}
-function cp(b){const k=b.closest('.card');const t=k.querySelector('.name').innerText+' — '+
-k.querySelector('.big').innerText+'\n'+[...k.querySelectorAll('ol.steps li')].map((l,i)=>(i+1)+'. '+l.innerText)
-.join('\n')+'\n'+location.href.split('#')[0]+'#'+k.id;navigator.clipboard.writeText(t).then(()=>{b.innerText='Скопійовано';
-setTimeout(()=>b.innerText='Копіювати план',1500)})}
+function cp(b){const r=b.closest('tr.det').previousElementSibling;const t=r.dataset.plan+'\\n'+location.href.split('#')[0]
++'#'+r.id;navigator.clipboard.writeText(t).then(()=>{b.textContent='Скопійовано';setTimeout(()=>b.textContent='Копіювати план',1500)})}
 function flt(b){document.querySelectorAll('.bar button').forEach(x=>x.classList.toggle('on',x===b));
-const c=b.dataset.c;document.querySelectorAll('.card[data-c]').forEach(k=>k.hidden=c&&k.dataset.c!==c)}
+const c=b.dataset.c;document.querySelectorAll('tr.row[data-c]').forEach(r=>{const h=c&&r.dataset.c!==c;
+r.hidden=h;if(h){r.nextElementSibling.hidden=true;r.classList.remove('open')}})}
 addEventListener('DOMContentLoaded',()=>{const id=location.hash.slice(1),r=id&&document.getElementById(id);
-if(r){const d=r.querySelector('details');if(d)d.open=true;r.scrollIntoView({block:'center'});r.classList.add('hl')}
-setInterval(()=>{if(!document.querySelector('.card details[open],details.more[open]'))location.reload()},300000)});
+if(r){tg(r);r.scrollIntoView({block:'center'});r.classList.add('hl')}
+setInterval(()=>{if(!document.querySelector('tr.row.open,details.more[open]'))location.reload()},300000)});
 """
 
 
@@ -106,7 +130,7 @@ def _alive(o: dict) -> str:
         return ""
     m = (datetime.now(UTC) - datetime.fromisoformat(o["since"])).total_seconds() / 60.0
     if o.get("new"):
-        return " · <span class=new>нова</span>"
+        return " <span class='tag new'>нова</span>"
     return f" · тримається {m / 60:.1f} год" if m >= 120 else f" · тримається {m:.0f} хв"
 
 
@@ -280,101 +304,149 @@ def _how(o: dict, leg: str) -> str:
     return "ліміт" if (o.get("leg_exec") or {}).get(leg, "limit") == "limit" else "маркет"
 
 
+def _tag_how(o: dict, leg: str) -> str:
+    h = _how(o, leg)
+    return f"<span class='tag{' lim' if h == 'ліміт' else ''}'>{h}</span>"
+
+
 def _money(x: float) -> str:
-    return f"{'+' if x >= 0 else '−'}${abs(x):,.0f}" if abs(x) >= 100 else f"{'+' if x >= 0 else '−'}${abs(x):,.2f}"
+    return f"{'+' if x >= 0 else '−'}${abs(x):,.2f}"
 
 
 def _left(days: float) -> str:
     return f"{days * 24:.0f} год" if days < 2 else f"{days:.1f} дн"
 
 
-def _card(o: dict, steps: list[str], extra: str, detail: str, warn: str = "") -> str:
+def _apr(o: dict) -> str:
+    a = o.get("apr") or 0.0
+    if o.get("days", 99) < 2:
+        return "<td class='apr dim'>—</td>"
+    cls = "good" if a >= 0.5 else "" if a >= 0.2 else "muted"
+    return f"<td class='apr {cls}'>{a:.0%}</td>"
+
+
+def _gain(x: float) -> str:
+    return f"<td><span class='pill {_cls(x)}'>{_money(x)}</span></td>"
+
+
+def _arrow(c: dict) -> str:
+    return "↓" if c["kind"] == "touch_down" else "↑"
+
+
+def _deal(o: dict, extra: str = "") -> str:
+    """First cell: coin + level, venue/date line, age badge."""
     c = o["contract"]
-    arrow = "↓" if c["kind"] == "touch_down" else "↑"
+    return (f"<td class=l><div class=deal>{escape(o['coin'])} {_arrow(c)}{c['level']:,.6g}{extra}</div>"
+            f"<div class=sub>{_date(c['window_end'])}{_alive(o)}</div></td>")
+
+
+def _trow(o: dict, cells: str, steps: list[str], detail: str, ncols: int) -> str:
+    """Expandable table row: summary cells; below — the steps, a copy button and the full detail."""
     anchor = o.get("anchor", "")
-    rid = f" id={escape(anchor)}" if anchor else ""
-    lis = "".join(f"<li>{s}</li>" for s in steps)
-    return (f"<div class=card{rid} data-c='{escape(o['coin'])}'><div class=top>"
-            f"<div class=name>{escape(o['coin'])} {arrow} {c['level']:,.6g}</div>"
-            f"<div class=meta>до {_date(c['window_end'])} · {_left(o['days'])}{_alive(o)}</div></div>"
-            f"<div class='big {_cls(o['min_profit'])}'>{_money(o['min_profit'])}</div>"
-            f"<div class=facts>гарантовано щонайменше · APR {_f(o['apr'], '{:.0%}')} · капітал "
-            f"{_f(o['capital'], '${:,.0f}')}{extra}</div>"
-            f"{f'<p class=warn>{warn}</p>' if warn else ''}"
-            f"<ol class=steps>{lis}</ol>"
-            f"<details><summary>Детальніше — план, стакани, альтернативи"
-            f"<button class=cp onclick='event.preventDefault();cp(this)'>Копіювати план</button></summary>"
-            f"{detail}</details></div>")
+    plain = re.sub(r"<[^>]+>", "", "\n".join(f"{i}. {x}" for i, x in enumerate(steps, 1)))
+    head = f"{o['coin']} {_arrow(o['contract'])}{o['contract']['level']:,.6g}: {_money(o['min_profit'])}"
+    lis = "".join(f"<li>{x}</li>" for x in steps)
+    return (f"<tr class=row id={escape(anchor)} data-c='{escape(o['coin'])}' "
+            f"data-plan='{escape(head + chr(10) + unescape(plain), quote=True)}' onclick='tg(this,event)'>"
+            f"{cells}<td class=tg>▸</td></tr>"
+            f"<tr class=det hidden><td colspan={ncols + 1}><ol class=steps>{lis}</ol>"
+            f"<button class=cp onclick='cp(this)'>Копіювати план</button>{detail}</td></tr>")
 
 
-def _hedge_cards(opps: list[dict]) -> str:
-    out = []
+def _table(head: list[str], rows: list[str], empty: str) -> str:
+    if not rows:
+        return f"<div class=tbl><div class=empty>{empty}</div></div>"
+    ths = "".join(f"<th{' class=l' if i == 0 else ''}>{h}</th>" for i, h in enumerate(head))
+    return f"<div class=tbl><table><tr>{ths}<th></th></tr>{''.join(rows)}</table></div>"
+
+
+def _hedge_rows(opps: list[dict]) -> str:
+    rows = []
     for o in opps:
         c, op = o["contract"], o["option"] or {}
         no_px = o["cost_bet"] / o["n_contracts"]
         opt_px = o["cost_option"] / o["option_qty"] if o["option_qty"] else 0.0
-        steps = [
-            f"Купи <b>NO</b> на <a href='{escape(c['url'])}' target=_blank>{_v(c['venue'])}</a> — "
-            f"{o['n_contracts']:,.2f} × {no_px:.3f}<span class=tag>{_how(o, 'bet')}</span>",
-            f"Купи <b>{escape(op.get('opt_type', ''))}</b> {escape(op.get('instrument', ''))} на "
-            f"{_v(op.get('venue', ''))} — {o['option_qty']:g} × ${opt_px:,.2f}<span class=tag>{_how(o, 'opt')}</span>",
-        ]
+        steps = [f"Купити <b>NO</b> на <a href='{escape(c['url'])}' target=_blank>{_v(c['venue'])}</a>: "
+                 f"{o['n_contracts']:,.2f} × {no_px:.3f} {_tag_how(o, 'bet')}",
+                 f"Купити <b>{escape(op.get('opt_type', ''))}</b> <span class=mono>{escape(op.get('instrument', ''))}"
+                 f"</span> на {_v(op.get('venue', ''))}: {o['option_qty']:g} × ${opt_px:,.2f} {_tag_how(o, 'opt')}"]
         if o.get("recovery_level"):
             sign = "≥" if c["kind"] == "touch_up" else "≤"
-            steps.append(f"Торкнулось — продай опціон; без збитку, поки {o['coin']} {sign} "
-                         f"{o['recovery_level']:,.6g}")
-        extra = (f" · якщо не торкнеться {_money(o['profit_not_touched'])}, якщо торкнеться "
-                 f"{_money(o['profit_touched'])}")
-        warn = (f"Без покриття {o['uncovered_days']:.1f} дн (шанс {o['uncovered_prob']:.1%})"
-                if o["uncovered_days"] > 0 else "")
-        out.append(_card(o, steps, extra, _hedge_detail(o), warn))
-    return "".join(out) or "<div class=empty>Зараз немає угод, що проходять фільтри.</div>"
+            steps.append(f"Торкнулось — продати опціон; без збитку, поки {escape(o['coin'])} {sign} "
+                         f"{o['recovery_level']:,.6g} (H*)")
+        unc = (f"<div class=sub><span class='tag risk'>без покриття {o['uncovered_days']:.1f} дн · "
+               f"{o['uncovered_prob']:.1%}</span></div>" if o["uncovered_days"] > 0 else "")
+        cells = (_deal(o, f" <span class=tag>{_v(c['venue'])}</span>")
+                 + f"<td>{no_px:.3f}<div class=sub>{_how(o, 'bet')}</div></td>"
+                 + f"<td class=l><span class=mono>{escape(op.get('instrument', ''))}</span>"
+                 f"<div class=sub>{_v(op.get('venue', ''))} · IV {_f(o['option_iv'], '{:.0%}')} · "
+                 f"σ ставки {_f(o['bet_vol'], '{:.0%}')} · {_how(o, 'opt')}</div>{unc}</td>"
+                 + f"<td>{_f(o['capital'], '${:,.0f}')}</td>"
+                 + f"<td class='hide-s {_cls(o['profit_not_touched'])}'>{_money(o['profit_not_touched'])}</td>"
+                 + f"<td class='hide-s {_cls(o['profit_touched'])}'>{_money(o['profit_touched'])}</td>"
+                 + _gain(o["min_profit"]) + _apr(o)
+                 + f"<td>{_left(o['days'])}</td>"
+                 + f"<td class=hide-s>{_f(o['recovery_level'], '{:,.6g}')}"
+                 f"<div class=sub>{_f(o['recovery_buffer'], '{:+.2%}')}</div></td>")
+        rows.append(_trow(o, cells, steps, _hedge_detail(o), 10))
+    return _table(["Угода", "NO", "Опціон", "Капітал", "Не торкн.", "Торкн.", "Гарантовано", "APR", "Строк",
+                   "H*"], rows, "Зараз немає хеджів, що проходять фільтри.")
 
 
-def _what(c: dict) -> str:
-    arrow = "↓" if c["kind"] == "touch_down" else "↑"
-    return f" «{arrow}{c['level']:,.6g} до {_date(c['window_end'])}»"
+def _pair_leg(o: dict, side: str, x: dict, px: float, k: str, ladder: bool) -> str:  # noqa: PLR0917
+    what = f" {_arrow(x)}{x['level']:,.6g} до {_date(x['window_end'])}" if ladder else ""
+    return (f"Купити <b>{side}</b>{what} на <a href='{escape(x['url'])}' target=_blank>{_v(x['venue'])}</a>: "
+            f"{o['n_contracts']:,.0f} × {px:.3f} {_tag_how(o, k)}")
 
 
-def _cross_cards(opps: list[dict], ladder: bool = False) -> str:
-    out = []
+def _pair_rows(opps: list[dict], ladder: bool = False) -> str:
+    rows = []
     for o in sorted(opps, key=lambda o: o["contract"]["venue"] != "polymarket"):   # risky direction last
         c, oc = o["contract"], o["other_contract"]
         n = o["n_contracts"]
-        steps = [
-            f"Купи <b>YES</b>{_what(c) if ladder else ''} на <a href='{escape(c['url'])}' target=_blank>"
-            f"{_v(c['venue'])}</a> — {n:,.0f} × {o['cost_bet'] / n:.3f}<span class=tag>{_how(o, 'bet')}</span>",
-            f"Купи <b>NO</b>{_what(oc) if ladder else ''} на <a href='{escape(oc['url'])}' target=_blank>"
-            f"{_v(oc['venue'])}</a> — {n:,.0f} × {o['cost_option'] / n:.3f}<span class=tag>{_how(o, 'opt')}</span>",
-        ]
-        warn = ("" if ladder or c["venue"] == "polymarket" else
-                "Ризиковий напрям: правила розрахунку майданчиків різні.")
-        out.append(_card(o, steps, "", _cross_detail(o), warn))
-    return "".join(out) or "<div class=empty>Зараз немає пар, що проходять фільтри.</div>"
+
+        steps = [_pair_leg(o, "YES", c, o["cost_bet"] / n, "bet", ladder),
+                 _pair_leg(o, "NO", oc, o["cost_option"] / n, "opt", ladder)]
+        risky = not ladder and c["venue"] != "polymarket"
+        badge = " <span class='tag risk'>ризиковий напрям</span>" if risky else ""
+        yes = f"{_arrow(c)}{c['level']:,.6g} до {_date(c['window_end'])}" if ladder else _v(c["venue"])
+        no = f"{_arrow(oc)}{oc['level']:,.6g} до {_date(oc['window_end'])}" if ladder else _v(oc["venue"])
+        cells = (_deal(o, badge)
+                 + f"<td class=l>{yes}<div class=sub>{o['cost_bet'] / n:.3f} · {_how(o, 'bet')}</div></td>"
+                 + f"<td class=l>{no}<div class=sub>{o['cost_option'] / n:.3f} · {_how(o, 'opt')}</div></td>"
+                 + f"<td>{n:,.0f}</td><td>{_f(o['capital'], '${:,.0f}')}</td>"
+                 + _gain(o["min_profit"]) + _apr(o) + f"<td>{_left(o['days'])}</td>")
+        rows.append(_trow(o, cells, steps, _cross_detail(o), 8))
+    return _table(["Угода", "YES", "NO", "К-сть", "Капітал", "Гарантовано", "APR", "Строк"], rows,
+                  "Зараз немає пар, що проходять фільтри.")
 
 
-def _digital_cards(opps: list[dict]) -> str:
-    out = []
+def _digital_rows(opps: list[dict]) -> str:
+    rows = []
     for o in opps:
         c, lo, sh = o["contract"], o["option"], o["short_option"]
-        bet = o["legs"][0]["outcome"]
-        steps = [
-            f"Купи <b>{bet}</b> на <a href='{escape(c['url'])}' target=_blank>Kalshi</a> — "
-            f"{o['n_contracts']:,.0f} × {o['cost_bet'] / o['n_contracts']:.3f}",
-            f"Купи <b>{escape(lo['opt_type'])}</b> {escape(lo['instrument'])} на {_v(lo['venue'])} — "
-            f"{o['option_qty']:g} × ${o['legs'][1]['limit_price']:,.2f}",
-            f"Продай <b>{escape(sh['opt_type'])}</b> {escape(sh['instrument'])} — "
-            f"{o['option_qty']:g} × ${o['legs'][2]['limit_price']:,.2f}",
-        ]
+        bet, q = o["legs"][0]["outcome"], o["option_qty"]
+        steps = [f"Купити <b>{bet}</b> на <a href='{escape(c['url'])}' target=_blank>Kalshi</a>: "
+                 f"{o['n_contracts']:,.0f} × {o['cost_bet'] / o['n_contracts']:.3f}",
+                 f"Купити <b>{escape(lo['opt_type'])}</b> <span class=mono>{escape(lo['instrument'])}</span> на "
+                 f"{_v(lo['venue'])}: {q:g} × ${o['legs'][1]['limit_price']:,.2f}",
+                 f"Продати <b>{escape(sh['opt_type'])}</b> <span class=mono>{escape(sh['instrument'])}</span>: "
+                 f"{q:g} × ${o['legs'][2]['limit_price']:,.2f}"]
         detail = _plan(o) + "<div class=books>" + "".join([
             _book(f"{bet} Kalshi — продавці", o.get("book_bet", []), o["n_contracts"], "{:.3f}", "{:,.0f}"),
-            _book(f"{lo['instrument']} — продавці", o.get("book_opt", []), o["option_qty"], "${:,.2f}", "{:,.4g}"),
-            _book(f"{sh['instrument']} — покупці", o.get("book_bet_bids", []), o["option_qty"], "${:,.2f}",
-                  "{:,.4g}"),
+            _book(f"{lo['instrument']} — продавці", o.get("book_opt", []), q, "${:,.2f}", "{:,.4g}"),
+            _book(f"{sh['instrument']} — покупці", o.get("book_bet_bids", []), q, "${:,.2f}", "{:,.4g}"),
         ]) + "</div>"
-        out.append(_card(dict(o, contract=dict(c, kind="touch_up")), steps, " · за будь-якої ціни на "
-                         f"{_ts(c['window_end'])} UTC", detail, "Коротка нога потребує маржі на біржі опціонів."))
-    return "".join(out)
+        o2 = dict(o, contract=dict(c, kind="touch_up"))
+        cells = (_deal(o2, " <span class='tag risk'>маржа</span>")
+                 + f"<td class=l>{bet} {o['cost_bet'] / o['n_contracts']:.3f}<div class=sub>Kalshi · "
+                 f"{o['n_contracts']:,.0f}</div></td>"
+                 + f"<td class=l><span class=mono>{escape(lo['instrument'])}</span><div class=sub>"
+                 f"− {escape(sh['instrument'])} · {q:g}</div></td>"
+                 + f"<td>{_f(o['capital'], '${:,.0f}')}</td>" + _gain(o["min_profit"])
+                 + f"<td>{_ts(c['window_end'])}</td>")
+        rows.append(_trow(o2, cells, steps, detail, 6))
+    return _table(["Ринок", "Ставка", "Спред", "Капітал", "Гарантовано", "Розрахунок"], rows, "")
 
 
 def _near_rows(opps: list[dict]) -> str:
@@ -387,7 +459,7 @@ def _near_rows(opps: list[dict]) -> str:
         for o in opps)
     if not rows:
         return "<p class=muted>Немає.</p>"
-    return ("<div class=x><table><tr><th class=l>Угода</th><th>Мін.</th><th>APR</th><th class=l>Чому ні</th></tr>"
+    return ("<div class=tbl><table><tr><th class=l>Угода</th><th>Мін.</th><th>APR</th><th class=l>Чому ні</th></tr>"
             f"{rows}</table></div>")
 
 
@@ -403,7 +475,7 @@ def _vol_gaps(gaps: list[dict]) -> str:
     return ("<p class=muted>σ ставки — волатильність, за якої ймовірність торкання дорівнює ціні YES (середина "
             "bid/ask). Більше 1× — ставка «вважає» ринок рухливішим за опціони: NO дорогий, тут шукати зворотний "
             "хедж. Менше 1× — YES дешевий відносно опціонів (ідея R2: YES + продаж опціону, ще не рахується).</p>"
-            "<div class=box><table><tr><th class=l>Контракт</th><th>YES</th><th>σ ставки</th><th>IV опціону</th>"
+            "<div class=tbl><table><tr><th class=l>Контракт</th><th>YES</th><th>σ ставки</th><th>IV опціону</th>"
             f"<th>Співвідн.</th><th class=l>Опціон</th></tr>{rows}</table></div>")
 
 
@@ -440,7 +512,7 @@ def _paper_rows(db) -> str:
             f"<td class={_cls(val)}>{_f(val, '${:,.2f}')}</td>", detail, 7))
     head = ("<tr><th>#</th><th class=l>Позиція</th><th>Відкрито</th><th>Статус</th><th>Капітал</th>"
             "<th>План мін.</th><th>P&L / MTM</th><th></th></tr>")
-    return f"<div class=box><table>{head}{''.join(rows)}</table></div>" if rows else "<p class=muted>Ще немає.</p>"
+    return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>" if rows else "<p class=muted>Ще немає.</p>"
 
 
 def _ago(ts: str) -> str:
@@ -448,41 +520,39 @@ def _ago(ts: str) -> str:
     return "щойно" if m < 1 else f"{m:.0f} хв тому" if m < 120 else f"{m / 60:.0f} год тому"
 
 
-def _status(run, health: dict, n: int) -> str:
+def _status(run, health: dict) -> str:
     down = [_v(v) for v, h in health.items() if not h["ok"]]
-    src = ("усі джерела працюють" if not down else
-           f"<span class=warn>не відповідає: {escape(', '.join(down))}</span>")
-    word = "угода" if n % 10 == 1 and n % 100 != 11 else "угоди" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 \
-        else "угод"
-    return f"Оновлено {_ago(run['ts'])} · {n} {word} · {src}"
+    src = ("<span class=chip><span class=dot></span>усі джерела</span>" if not down else
+           f"<span class=chip title='{escape(', '.join(down), quote=True)}'><span class='dot bad'></span>"
+           f"<b>{len(down)}</b> не відповідає: {escape(', '.join(down))}</span>")
+    return f"<span class=chip>оновлено <b>{_ago(run['ts'])}</b></span>{src}"
 
 
 def _more(title: str, body: str) -> str:
-    return f"<details class=more><summary>{title}</summary>{body}</details>"
+    return f"<details class=more><summary>{title}</summary><div>{body}</div></details>"
 
 
-GLOSSARY = """<p>Кожна угода — дві покупки, які разом дають прибуток за будь-якого результату.</p>
-<p><b>Хедж.</b> Ставка «ціна торкнеться рівня H» продається дорожче, ніж страховка опціоном. Купуємо NO на ставку і
-пут (для рівня вниз) або кол (для рівня вгору). Не торкнулось — виграє NO. Торкнулось — NO програє, але опціон
-у грошах, і його продаємо. «Гарантовано щонайменше» — гірший із двох випадків мінус ризик днів без покриття.</p>
-<p><b>Між майданчиками.</b> Та сама подія на Polymarket і Kalshi: YES на одному + NO на іншому дешевше за $1.</p>
-<p><b>Ставка проти спреду.</b> Kalshi «BTC вище X о 08:00 UTC» і опціонний спред, що спливає тієї ж
-миті: NO + кол-спред нижче X (або YES + пут-спред вище X) виплачують щонайменше стільки ж за будь-якої ціни.
-З'являється лише близько 07:00–08:00 UTC, коли Kalshi виставляє ринок на цю годину.</p>
-<p><b>Драбина рівнів.</b> На одному майданчику «BTC торкнеться 120k до червня» не може статися без
-«торкнеться 110k до червня» (чи «120k до грудня»). Якщо легша подія дешевша за важчу, YES на легшу + NO на
-важчу платять щонайменше $1.</p>
-<p><b>ліміт / маркет.</b> Ліміт — ставимо ордер і чекаємо продавця (дешевше, але може не виконатись).
-Маркет — забираємо з книги одразу.</p>
-<p><b>APR</b> — прибуток у річних відсотках від капіталу. <b>H*</b> — рівень, до якого опціон ще можна продати
-без збитку після торкання.</p>"""
+def _section(title: str, sub: str, n: int, body: str) -> str:
+    return f"<section><h2>{title} <span class=n>{n}</span> <small class=muted>{sub}</small></h2>{body}</section>"
+
+
+GLOSSARY = """<p><b>Зворотний хедж.</b> NO на «ціна торкнеться H» + пут (H вниз) / кол (H вгору). Не торкнулось —
+виграє NO; торкнулось — опціон у грошах, його продаємо. Гарантовано = гірша гілка мінус очікувана втрата днів без
+покриття. H* — рівень, до якого опціон ще можна продати без збитку.</p>
+<p><b>Між майданчиками.</b> YES на одному + NO на іншому дешевше за $1. Безпечний напрям — YES Polymarket + NO Kalshi.</p>
+<p><b>Драбина рівнів.</b> На одному майданчику легша подія (нижчий рівень / довше вікно) дешевша за важчу:
+YES легшої + NO важчої платять щонайменше $1.</p>
+<p><b>Ставка проти спреду.</b> Kalshi «вище X о 08:00 UTC» + опціонний спред тієї ж експірації (запас 1 % на різницю
+індексів); коротка нога потребує маржі. Буває близько 07:00–08:00 UTC.</p>
+<p><b>Ліміт / маркет.</b> Ліміт — ордер чекає продавця (дешевше, виконання не гарантоване); маркет — з книги одразу.
+У стаканах: синє — наш ліміт, зелене — рівні, які угода забирає повністю, жовте — частково.</p>"""
 
 
 def render(db) -> str:
     run = storage.last_run(db)
-    if not run:
-        status, body = "Ще не було жодного сканування.", ""
-    else:
+    head = "<span class=chip>ще не було сканування</span>"
+    body = ""
+    if run:
         opps = storage.run_opportunities(db, run["id"])
         had_prev = storage.previous_run(db, run["id"]) is not None
         for o in opps:
@@ -492,57 +562,61 @@ def render(db) -> str:
         cross = [o for o in opps if o["strategy"] == "cross_venue"]
         digital = [o for o in opps if o["strategy"] == "digital_spread"]
         ladder = [o for o in opps if o["strategy"] == "ladder"]
+        deals = hedges + cross + digital + ladder
         mode = next((o.get("execution", "taker") for o in opps), "maker")
         health = json.loads(run["health"] or "{}")
         stats = json.loads(run["stats"] or "{}")
         spots = json.loads(run["spots"] or "{}")
-        status = _status(run, health, len(hedges) + len(cross) + len(digital) + len(ladder))
-        coins = sorted({o["coin"] for o in hedges + cross + digital + ladder})
+        head = _status(run, health)
+        best = max(deals, key=lambda o: o["min_profit"], default=None)
+        best_apr = max((o["apr"] for o in deals if o["days"] >= 2), default=None)
+        kpis = (f"<div class=kpis><div class=kpi><div class=l>Угод зараз</div><div class=v>{len(deals)}</div></div>"
+                f"<div class=kpi><div class=l>Найбільше гарантовано</div><div class='v good'>"
+                f"{_money(best['min_profit']) if best else '—'}</div></div>"
+                f"<div class=kpi><div class=l>Найкращий APR</div><div class=v>{_f(best_apr, '{:.0%}')}</div></div>"
+                f"<div class=kpi><div class=l>Перевірено пар</div><div class=v>{stats.get('pairs_checked', 0):,}"
+                f"</div></div></div>")
+        ticker = "<p class=ticker>" + " · ".join(
+            f"{escape(k)} <b>{v:,.6g}</b>" for k, v in spots.items()) + "</p>"
+        coins = sorted({o["coin"] for o in deals})
         bar = ("<div class=bar><button class=on onclick='flt(this)' data-c=''>Усі</button>" + "".join(
             f"<button onclick='flt(this)' data-c='{escape(c)}'>{escape(c)}</button>" for c in coins) + "</div>"
             if len(coins) > 1 else "")
         lt = storage.lifetimes(db, 3)
-        life = (f"<p class=muted>Угоди тримаються в середньому (медіана) {lt['median_min']:.0f} хв; "
-                f"{lt['single_share']:.0%} зникають за один скан ({lt['n']} завершених за 3 дні).</p>"
-                if lt["n"] else "")
+        life = (f"<p class=muted>Час життя угод (3 дні, {lt['n']} завершених): медіана {lt['median_min']:.0f} хв, "
+                f"за один скан зникають {lt['single_share']:.0%}.</p>" if lt["n"] else "")
         hist = "".join(
-            f"<tr><td>{_ts(h['ts'])}</td><td>{h['n'] or 0}</td><td>{_f(h['best'], '{:.0%}')}</td>"
+            f"<tr><td class=l>{_ts(h['ts'])}</td><td>{h['n'] or 0}</td><td>{_f(h['best'], '{:.0%}')}</td>"
             f"<td>{json.loads(h['stats'] or '{}').get('contracts', '')}</td></tr>"
-            for h in storage.history(db, 3))
-        pills = "".join(
-            f"<tr><td class=l>{_v(v)}</td><td>{h['n']}</td><td>{_f(h.get('sec'), '{:.0f} с')}</td><td class=l>"
-            f"{'<span class=good>працює</span>' if h['ok'] else '<span class=bad>' + escape(h['error'][:80]) + '</span>'}"
+            for h in storage.history(db, 1)[:48])
+        src_rows = "".join(
+            f"<tr><td class=l>{_v(v)}</td><td>{h['n']}</td><td>{_f(h.get('sec'), '{:.0f} с')}</td><td class='l w'>"
+            f"{'<span class=good>працює</span>' if h['ok'] else '<span class=bad>' + escape(h['error'][:120]) + '</span>'}"
             f"</td></tr>" for v, h in health.items())
-        spot_s = " · ".join(f"{escape(k)} {v:,.6g}" for k, v in spots.items())
-        tech = (f"<p class=muted>Режим виконання: {'лімітні ордери (maker)' if mode == 'maker' else 'маркет (taker)'}"
-                f" · контрактів {stats.get('contracts', 0)} · опціонів {stats.get('options', 0)} · пар перевірено "
-                f"{stats.get('pairs_checked', 0)}, оцінено {stats.get('pairs_priced', 0)}</p>"
-                f"<p class=muted>{spot_s}</p>{life}<div class=x><table><tr><th class=l>Джерело</th><th>Записів</th><th>Час</th>"
-                f"<th class=l>Стан</th></tr>{pills}</table></div>"
-                "<h4>Історія сканувань (3 дні)</h4><div class=x><table><tr><th>Час</th><th>Знайдено</th>"
-                f"<th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>")
-        body = (bar
-                + f"<h2>Зворотний хедж</h2><p class=sub>Ставка на торкання + опціон-страховка · {len(hedges)}</p>"
-                + _hedge_cards(hedges)
-                + f"<h2>Між майданчиками</h2><p class=sub>Polymarket ↔ Kalshi, та сама подія · {len(cross)}</p>"
-                + _cross_cards(cross)
-                + (f"<h2>Драбина рівнів</h2><p class=sub>Один майданчик: легша подія дешевша за важчу · "
-                   f"{len(ladder)}</p>" + _cross_cards(ladder, ladder=True) if ladder else "")
-                + (f"<h2>Ставка проти спреду</h2><p class=sub>«Вище X о 08:00 UTC» на Kalshi + опціонний спред "
-                   f"з тією самою експірацією · {len(digital)}</p>" + _digital_cards(digital) if digital else "")
-                + "<h2>Ще</h2>"
-                + _more(f"Майже пройшли ({len(near)})", _near_rows(near[:15]))
+        tech = (f"<p class=muted>Режим: {'лімітні ордери (maker)' if mode == 'maker' else 'маркет (taker)'} · "
+                f"контрактів {stats.get('contracts', 0)} · опціонів {stats.get('options', 0):,} · оцінено пар "
+                f"{stats.get('pairs_priced', 0)}</p>{life}"
+                "<div class=tbl><table><tr><th class=l>Джерело</th><th>Записів</th><th>Час</th><th class=l>Стан</th>"
+                f"</tr>{src_rows}</table></div><h4>Останні сканування</h4><div class=tbl><table><tr>"
+                f"<th class=l>Час</th><th>Угод</th><th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>")
+        body = (ticker + kpis + bar
+                + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges))
+                + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross))
+                + (_section("Драбина рівнів", "один майданчик: легша подія дешевша за важчу", len(ladder),
+                            _pair_rows(ladder, ladder=True)) if ladder else "")
+                + (_section("Ставка проти спреду", "Kalshi «вище X» + опціонний спред, та сама експірація",
+                            len(digital), _digital_rows(digital)) if digital else "")
+                + "<section>"
+                + _more(f"Майже пройшли <span class=dim>{len(near)}</span>", _near_rows(near[:15]))
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))
-                + _more("Paper-позиції (симуляція)", _paper_stats(db) + _paper_rows(db))
+                + _more("Paper-позиції", _paper_stats(db) + _paper_rows(db))
                 + _more("Стан сканера", tech)
-                + _more("Як це працює", GLOSSARY))
+                + _more("Як читати", GLOSSARY) + "</section>")
     now = datetime.now(UTC).strftime("%d.%m.%Y %H:%M")
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><title>Арбітраж: ставки й опціони</title>
-<style>{CSS}</style><script>{JS}</script></head><body><main>
-<h1>Арбітраж.</h1>
-<p class=lead>Ставки на ціну крипти проти опціонів. Дві покупки — прибуток за будь-якого результату.</p>
-<p class=status>{status}</p>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>Crypto arb · ставки ↔ опціони</title>
+{FONTS}<style>{CSS}</style><script>{JS}</script></head><body><main>
+<header><h1>Crypto arb <span>· ставки ↔ опціони</span></h1><div class=chips>{head}</div></header>
 {body}
 <p class=foot>Згенеровано {now} UTC. Скринінг, не торговий сигнал. Рішення і виконання — вручну.
 <a href="../">Турнірний сканер →</a></p>

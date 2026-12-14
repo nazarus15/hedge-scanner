@@ -58,8 +58,8 @@ def test_new_badge_only_after_a_previous_scan(tmp_path):
 
     deal = ladder.ladder([k(100000, 0.29, 0.30), k(110000, 0.40, 0.41)], V(), cfg, NOW)
     run(NOW, deal)
-    assert "class=new" not in render(db)                    # first scan ever: nothing to compare with
+    assert "tag new" not in render(db)                    # first scan ever: nothing to compare with
     run(NOW + timedelta(minutes=5), [])
     run(NOW + timedelta(minutes=10), deal)
     html = render(db)
-    assert "class=new" in html and "Драбина рівнів" in html and "«↑110,000 до" in html
+    assert "tag new" in html and "Драбина рівнів" in html and "<b>NO</b> ↑110,000 до" in html

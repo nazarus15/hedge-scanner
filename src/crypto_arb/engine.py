@@ -181,6 +181,8 @@ def contract_ok(c: Contract, spot: float | None, f: Filters, now: datetime) -> s
     """None if the contract is worth pricing, else the reason it is skipped."""
     if c.no_ask is None or c.no_ask >= 1.0:
         return "no NO ask"
+    if (c.yes_bid or 0.0) >= f.max_yes or c.no_ask <= 1.0 - f.max_yes:
+        return "the market treats it as already touched"   # e.g. a dip earlier in the window
     days = (c.window_end - now).total_seconds() / 86400.0
     if days < f.min_days_left:
         return "closes too soon"
