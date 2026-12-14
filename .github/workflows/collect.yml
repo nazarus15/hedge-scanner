@@ -1,4 +1,4 @@
-# Every 10 min: crypto prediction<->options arbitrage scan (python -m crypto_arb).
+# Every 5 min: crypto prediction<->options arbitrage scan (python -m crypto_arb).
 # Hourly (inside the same runs): tournament odds collection (python -m hedge_scanner).
 # Both pages are deployed together to GitHub Pages: / (tournaments) and /arb/ (crypto).
 # Runs on GitHub's servers (US): Polymarket, Kalshi, Deribit and OKX are reachable; Bybit and Binance
@@ -8,7 +8,7 @@ name: collect
 
 on:
   schedule:
-    - cron: "7-59/10 * * * *" # every 10 min (GitHub may start it late or skip runs under load)
+    - cron: "*/5 * * * *"     # every 5 min (GitHub may start it late or skip runs under load)
   workflow_dispatch:          # "Run workflow" button for a manual run
 
 permissions:
@@ -27,11 +27,14 @@ env:
     NBA Cup 2026
   SETTLE_HOUR_UTC: "06"       # results of finished markets are fetched once a day
   HOURLY_EVERY_S: "3300"      # tournament collection runs when the last one is older than this
+  DEPLOY_EVERY_S: "540"       # Pages are redeployed at most every ~10 min (Pages deploy limits)
 
 jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,7 +51,7 @@ jobs:
           mkdir -p data site
           if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
             git fetch --depth 1 origin data
-            for f in scanner.db arb.db last_hourly; do
+            for f in scanner.db arb.db last_hourly last_deploy; do
               if git cat-file -e "FETCH_HEAD:$f" 2>/dev/null; then
                 git show "FETCH_HEAD:$f" > "data/$f"
                 echo "restored $f: $(stat -c %s "data/$f") bytes"
@@ -69,7 +72,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python -m crypto_arb scan --notify || echo "::warning::crypto_arb scan failed"
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+        run: python -m crypto_arb scan --notify --channel || echo "::warning::crypto_arb scan failed"
 
       - name: Tournament collection (hourly)
         env:
@@ -92,13 +96,26 @@ jobs:
             python -m hedge_scanner settle || echo "::warning::settle failed"
           fi
 
+      - name: Decide Pages deploy
+        id: gate
+        run: |
+          last=$(cat data/last_deploy 2>/dev/null || echo 0)
+          now=$(date -u +%s)
+          if [ $((now - last)) -ge "$DEPLOY_EVERY_S" ] || [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "$now" > data/last_deploy
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pages deployed $(( (now - last) / 60 )) min ago: skipped"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Save database (branch `data`, one commit, force-pushed)
         if: ${{ !cancelled() && (hashFiles('data/scanner.db') != '' || hashFiles('data/arb.db') != '') }}
         env:
           TOKEN: ${{ github.token }}
         run: |
           tmp=$(mktemp -d)
-          for f in scanner.db arb.db last_hourly contracts.json; do
+          for f in scanner.db arb.db last_hourly last_deploy contracts.json; do
             if [ -f "data/$f" ]; then cp "data/$f" "$tmp/"; fi
           done
           cd "$tmp"
@@ -110,7 +127,7 @@ jobs:
           git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
 
       - name: Build pages
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.deploy == 'true' }}
         run: |
           if [ -f data/scanner.db ]; then
             python -m hedge_scanner dashboard --export site/index.html || echo "::warning::dashboard failed"
@@ -121,12 +138,13 @@ jobs:
           touch site/.nojekyll
 
       - uses: actions/upload-pages-artifact@v3
-        if: ${{ !cancelled() && hashFiles('site/index.html') != '' }}
+        if: ${{ !cancelled() && steps.gate.outputs.deploy == 'true' && hashFiles('site/index.html') != '' }}
         with:
           path: site
 
   deploy:
     needs: collect
+    if: ${{ needs.collect.outputs.deploy == 'true' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
