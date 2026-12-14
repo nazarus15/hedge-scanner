@@ -37,7 +37,9 @@ def openable(res) -> list[Opportunity]:
 def one_line(o: Opportunity) -> str:
     c = o.contract
     arrow = "↓" if c.kind == TOUCH_DOWN else "↑"
-    mode = "ліміт" if o.execution == "maker" else "маркет"
+    le = o.leg_exec or {}
+    mode = ("маркет" if o.execution != "maker" else
+            "ліміт" if set(le.values()) <= {"limit"} else "ліміт+маркет")
     if o.strategy == "cross_venue":
         legs = f"YES {c.venue} + NO {o.other_contract.venue}"
         icon = "🔀"

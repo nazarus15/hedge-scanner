@@ -116,12 +116,13 @@ def _taker_ref(o: dict) -> str:
 def _hedge_detail(o: dict) -> str:
     c, op = o["contract"], o["option"] or {}
     bid = op.get("bid")
-    maker = o.get("execution") == "maker"
+    le = o.get("leg_exec") or {}
+    maker = o.get("execution") == "maker" and le.get("bet", "limit") == "limit"
     lim_no = o["cost_bet"] / o["n_contracts"]
     lim_opt = o["cost_option"] / o["option_qty"] if o["option_qty"] else None
     opt_note = (f"найкращий bid {_f(bid, '${:,.2f}')} · ask {_f(op.get('ask'), '${:,.2f}')} · "
                 f"IV {_f(op.get('mark_iv'), '{:.0%}')} · мін. лот {op.get('min_qty', '')} · ціни в $ за 1 {o['coin']}")
-    if maker:
+    if o.get("execution") == "maker" and le.get("opt", "limit") == "limit":
         opt_note = f"наш ліміт ${lim_opt:,.2f} · " + opt_note
     return _plan(o) + _taker_ref(o) + "<div class=books>" + "".join([
         _book(f"NO {c['venue']} — продавці" + ("" if maker else " (ми купуємо)"), o.get("book_bet", []),

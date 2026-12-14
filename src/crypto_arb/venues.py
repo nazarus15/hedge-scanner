@@ -105,7 +105,11 @@ class LiveVenues:
 
     def opt_asks(self, o: OptionQuote) -> list[Level]:
         if self.feed and o.venue in FEED_VENUES:
-            return [Level(p, s) for p, s in self.feed.books.get(o.key, [])]
+            book = self.feed.books.get(o.key)
+            if book:
+                return [Level(p, s) for p, s in book]
+            # the PC fetched books only for its own candidates: fall back to the quote's best ask
+            return [Level(o.ask, o.ask_size)] if o.ask and o.ask_size else []
         if o.key not in self._opt:
             self._opt[o.key] = OPTION_ASKS[o.venue](self.http, o)
         return self._opt[o.key]

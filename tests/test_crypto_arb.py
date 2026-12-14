@@ -17,6 +17,7 @@ from crypto_arb.engine import (
     limit_price,
     max_gap_days,
     option_matches,
+    pick_execution,
     price_pair,
     scan,
     top_edge,
@@ -566,13 +567,37 @@ def test_book_shows_usd_volumes():
     assert "200.00 · $180" in html and "угода бере $1,050" in html       # partial level: 200 x .90
 
 
-def test_maker_rejects_wide_spreads():
-    wide_bet = contract(yes_bid=0.01, yes_ask=0.20)                  # NO .80 / .99
-    _, why = price_pair(wide_bet, option(), [Level(0.99, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
-    assert why.startswith("bet spread too wide")
-    no_bid = option(bid=None)
-    _, why = price_pair(contract(), no_bid, [Level(0.87, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
-    assert "option spread" in why
+def test_maker_uses_market_for_a_wide_leg():
+    """Each leg: a limit where the book is narrow, else the best ask at market (with the taker fee)."""
+    wide_bet = contract(yes_bid=0.20, yes_ask=0.30)                  # NO .70 / .80: bet at market
+    nb, ob = [Level(0.80, 100)], [Level(900.0, 1)]
+    opp, why = price_pair(wide_bet, option(), nb, ob, 60000.0, F0, NOW, "maker")
+    assert opp and opp.leg_exec == {"bet": "market", "opt": "limit"}
+    assert opp.cost_bet / opp.n_contracts == 0.80
+    no_bid = option(bid=None)                                         # option without a bid: at market
+    opp, _ = price_pair(contract(), no_bid, [Level(0.87, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
+    assert opp.leg_exec == {"bet": "limit", "opt": "market"} and opp.cost_option / opp.option_qty == 900.0
+    _, why = price_pair(wide_bet, no_bid, [Level(0.80, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
+    assert why.startswith("no leg suits a limit")
+
+
+def test_pick_execution_prefers_more_guaranteed_dollars():
+    c, o = contract(), option()
+    mk, _ = price_pair(c, o, [Level(0.87, 30)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
+    tk, _ = price_pair(c, o, [Level(0.87, 30), Level(0.871, 3000)], [Level(900.0, 1)], 60000.0, F0, NOW)
+    f = Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0)
+    best = pick_execution(mk, tk, f)
+    assert best is (tk if tk.min_profit > mk.min_profit else mk)
+    assert pick_execution(None, tk, f) is tk and "маркетом" in tk.notes[0]
+
+
+def test_option_below_min_lot_is_overhedged():
+    o = option()
+    o.min_qty, o.qty_step = 0.1, 0.1
+    # 300 NO contracts need 300 / 10000 = 0.03 BTC of cover: bought at the 0.1 lot
+    opp, why = price_pair(contract(), o, [Level(0.80, 300)], [Level(500.0, 5)], 60000.0, F0, NOW)
+    assert opp and opp.option_qty == 0.1 and opp.n_contracts == 300
+    assert any("перехедж" in n for n in opp.notes)
 
 
 # ---------- long-dated bets (quarterly / half-year / year+) ----------

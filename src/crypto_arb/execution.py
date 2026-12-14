@@ -41,7 +41,9 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         "limits": {"bet": o.cost_bet / o.n_contracts if o.n_contracts else 0.0,
                    "opt": (o.cost_option / o.option_qty) if o.option_qty else
                           (o.cost_option / o.n_contracts if o.n_contracts else 0.0)},
-        "filled": {"bet": o.execution != "maker", "opt": o.execution != "maker"},
+        # a market leg (maker mode, wide spread) is bought at once; limit legs wait in the book
+        "filled": {leg: o.execution != "maker" or (o.leg_exec or {}).get(leg) == "market"
+                   for leg in ("bet", "opt")},
     }
     if o.option:
         p["option"] = {"venue": o.option.venue, "instrument": o.option.instrument, "key": o.option.key,
@@ -68,9 +70,9 @@ class PaperExecutor:
     def open(self, o: Opportunity, now: datetime | None = None) -> int | None:
         if storage.has_position(self.db, o.key):
             return None
-        status = "pending" if o.execution == "maker" else "open"
-        return storage.insert_position(self.db, o.key, plan_of(o, self.capital), now or datetime.now(UTC),
-                                       status)
+        plan = plan_of(o, self.capital)
+        status = "open" if all(plan["filled"].values()) else "pending"
+        return storage.insert_position(self.db, o.key, plan, now or datetime.now(UTC), status)
 
     def monitor(self, res, venues, now: datetime | None = None) -> list[str]:
         """Update every open paper position from this scan's data; returns human events for alerts."""

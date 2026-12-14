@@ -151,6 +151,7 @@ class Opportunity:
     combined: dict | None = None    # all profitable levels of all candidate options together (see walk_pool)
     execution: str = "taker"        # maker: both legs as resting limit orders; taker: walk the asks
     taker_ref: dict | None = None   # maker mode: the same trade done at market, for comparison
+    leg_exec: dict | None = None    # maker mode: {"bet": "limit"|"market", "opt": ...} chosen per leg
 
     @property
     def capital(self) -> float:
