@@ -15,11 +15,11 @@ from crypto_arb.cross import pairs, price_cross
 from crypto_arb.engine import (
     candidates,
     contract_ok,
-    passes,
     limit_price,
     max_gap_days,
     option_matches,
     option_sane,
+    passes,
     pick_execution,
     price_pair,
     scan,
@@ -778,6 +778,7 @@ def test_suspicious_deal_flag():
 
 def test_min_profit_relative_to_capital():
     o = _opp()
-    f = Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0, min_profit_frac=o.min_profit / o.capital + 0.01)
+    frac = o.min_profit / o.capital + 0.01
+    f = Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0, min_profit_frac=frac)
     assert "капіталу" in passes(o, f)
     assert passes(o, Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0)) is None
