@@ -15,14 +15,14 @@ class Filters:
     min_profit_usd: float = 5.0
     min_apr: float = 0.10
     min_capital_usd: float = 50.0
-    max_capital_usd: float = 5000.0
+    max_capital_usd: float = 100000.0
     max_uncovered_days: float = 3.0
     min_days_left: float = 0.25
     max_option_spread: float = 0.35
     min_barrier_distance: float = 0.005
     max_strike_distance: float = 0.6
     touch_exit_haircut: float = 0.01
-    candidates_per_contract: int = 3
+    candidates_per_contract: int = 5
 
 
 @dataclass

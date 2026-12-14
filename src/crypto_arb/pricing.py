@@ -11,7 +11,7 @@ Pure functions, stdlib only.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .fees import option_fee
 
@@ -78,6 +78,7 @@ class Walk:
     cost_opt: float = 0.0
     worst_no: float = 0.0
     worst_opt: float = 0.0
+    steps: list = field(default_factory=list)   # (NO price, option price, NO contracts, edge per contract)
 
 
 def walk_books(no_asks: list[tuple[float, float]], opt_asks: list[tuple[float, float]], cov: float,
@@ -107,6 +108,7 @@ def walk_books(no_asks: list[tuple[float, float]], opt_asks: list[tuple[float, f
         w.q += dn / cov
         w.cost_opt += dn / cov * p_opt
         w.worst_no, w.worst_opt = p_no, p_opt
+        w.steps.append((p_no, p_opt, dn, edge))
         no_left -= dn
         opt_left -= dn / cov
         if no_left <= 1e-9:
@@ -115,6 +117,65 @@ def walk_books(no_asks: list[tuple[float, float]], opt_asks: list[tuple[float, f
         if opt_left <= 1e-12:
             j += 1
             opt_left = opt_asks[j][1] if j < len(opt_asks) else 0.0
+        if dn < 1e-9:
+            break
+    return w
+
+
+@dataclass
+class PoolWalk:
+    """NO bought against several options at once: each slice is balanced with its own option."""
+
+    n: float = 0.0
+    cost_bet: float = 0.0
+    q: dict = field(default_factory=dict)          # option id -> coin units
+    cost_opt: dict = field(default_factory=dict)   # option id -> USD
+    steps: list = field(default_factory=list)      # (NO price, option id, option price, NO contracts, edge)
+
+
+def walk_pool(no_asks: list[tuple[float, float]], options: list[tuple], bet_fee_per_contract,
+              max_capital: float) -> PoolWalk:
+    """All profitable levels of all candidate options for one bet.
+
+    options: [(id, cover, [(price $/coin, coin units)], opt_fee_per_unit)]. Option levels are pooled and
+    taken cheapest per $1 of cover first, so the walk ends exactly where no option level is profitable
+    against the next NO level. A slice of dn NO contracts takes dn / cover coins of its option:
+    A = B per slice.
+    """
+    pool = []
+    for oid, cov, asks, fee in options:
+        if cov <= 0:
+            continue
+        for p, size in asks:
+            pool.append(((p + fee(p)) / cov, oid, cov, p, size * cov))   # capacity in NO contracts
+    pool.sort(key=lambda x: x[0])
+    w = PoolWalk()
+    i = j = 0
+    no_left = no_asks[0][1] if no_asks else 0.0
+    cap_left = pool[0][4] if pool else 0.0
+    while i < len(no_asks) and j < len(pool):
+        p_no = no_asks[i][0]
+        unit, oid, cov, p_opt, _ = pool[j]
+        edge = 1.0 - p_no - bet_fee_per_contract(p_no) - unit
+        if edge <= 0:
+            break
+        room = max_capital - (w.cost_bet + sum(w.cost_opt.values()))
+        if room <= 0:
+            break
+        dn = min(no_left, cap_left, room / (p_no + bet_fee_per_contract(p_no) + unit))
+        w.n += dn
+        w.cost_bet += dn * p_no
+        w.q[oid] = w.q.get(oid, 0.0) + dn / cov
+        w.cost_opt[oid] = w.cost_opt.get(oid, 0.0) + dn / cov * p_opt
+        w.steps.append((p_no, oid, p_opt, dn, edge))
+        no_left -= dn
+        cap_left -= dn
+        if no_left <= 1e-9:
+            i += 1
+            no_left = no_asks[i][1] if i < len(no_asks) else 0.0
+        if cap_left <= 1e-9:
+            j += 1
+            cap_left = pool[j][4] if j < len(pool) else 0.0
         if dn < 1e-9:
             break
     return w

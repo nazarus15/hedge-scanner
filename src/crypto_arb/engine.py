@@ -24,11 +24,13 @@ from .pricing import (
     round_qty,
     touch_prob,
     walk_books,
+    walk_pool,
 )
 
 log = logging.getLogger(__name__)
 YEAR_S = 365.0 * 86400.0
 PM_MIN_SHARES = 5.0
+BOOK_LEVELS = 15           # order book levels kept on each opportunity for the page
 
 
 # ---------- fees as marginal functions ----------
@@ -199,8 +201,61 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
         profit_not_touched=a, profit_touched=b, days=days, spot=spot, recovery_level=h_star,
         recovery_buffer=buf, uncovered_days=unc_days, uncovered_prob=unc_prob, uncovered_loss=unc_loss,
         bet_vol=bet_vol, option_iv=o.mark_iv, legs=legs, exits=exits, notes=notes,
+        book_bet=[list(x) for x in na[:BOOK_LEVELS]], book_opt=[list(x) for x in oa[:BOOK_LEVELS]],
+        ladder=ladder_of(w.steps),
     )
     return opp, "ok"
+
+
+def ladder_of(steps) -> list[list[float]]:
+    """Walk steps with running totals; profit = edge x contracts (before rounding, sell fee and haircut)."""
+    out, cum_n, cum_p = [], 0.0, 0.0
+    for p_no, p_opt, dn, edge in steps:
+        cum_n += dn
+        cum_p += dn * edge
+        out.append([p_no, p_opt, dn, edge, cum_n, cum_p])
+    return out
+
+
+def alternatives_of(best: Opportunity, others: list[Opportunity]) -> list[dict]:
+    return [{"venue": o.option.venue, "instrument": o.option.instrument, "n": o.n_contracts,
+             "q": o.option_qty, "capital": o.capital, "min_profit": o.min_profit, "apr": o.apr,
+             "uncovered_days": o.uncovered_days}
+            for o in sorted(others, key=lambda x: -x.apr) if o is not best and o.min_profit > 0]
+
+
+def combine(c: Contract, books: list[tuple[OptionQuote, list[Level]]], no_asks: list[Level],
+            f: Filters, now: datetime) -> dict | None:
+    """Take every profitable level of every candidate option for this bet (estimate before lot rounding).
+
+    Returned only when it uses more than one option, i.e. adds depth beyond the single best option."""
+    opts = [(o.key, cover(o.opt_type, o.strike, c.level), [(x.price, x.size) for x in asks],
+             opt_fee_rate(o)) for o, asks in books]
+    w = walk_pool([(x.price, x.size) for x in no_asks], opts, bet_fee_rate(c), f.max_capital_usd)
+    used = [o for o, _ in books if w.q.get(o.key, 0) > 0]
+    if w.n <= 0 or len(used) < 2:
+        return None
+    fee_bet = bet_fee_total(c, w.n, w.cost_bet / w.n)
+    legs, cost_opt, fee_opt, payout, sell = [], 0.0, 0.0, 0.0, 0.0
+    for o in used:
+        q, cost = w.q[o.key], w.cost_opt[o.key]
+        cov = cover(o.opt_type, o.strike, c.level)
+        fo = fees.option_fee(cost / q, o.index, q, o.fee_rate, o.fee_cap)
+        cost_opt += cost
+        fee_opt += fo
+        payout += q * cov
+        sell += option_sell_fee(o.fee_rate, o.fee_cap, cov, c.level, q)
+        legs.append({"venue": o.venue, "instrument": o.instrument, "q": q, "cost": cost, "fee": fo,
+                     "expiry": o.expiry.isoformat()})
+    capital = w.cost_bet + fee_bet + cost_opt + fee_opt
+    a = w.n - capital
+    b = payout * (1.0 - f.touch_exit_haircut) - sell - capital
+    days = max((c.window_end - now).total_seconds() / 86400.0, 1e-6)
+    mn = min(a, b)
+    return {"n": w.n, "cost_bet": w.cost_bet, "fee_bet": fee_bet, "capital": capital, "a": a, "b": b,
+            "min_profit": mn, "apr": mn / capital * 365.0 / days if capital > 0 else 0.0, "legs": legs,
+            "steps": [[p_no, oid.split(":", 1)[1], p_opt, dn, edge]
+                      for p_no, oid, p_opt, dn, edge in w.steps]}
 
 
 def passes(opp: Opportunity, f: Filters) -> str | None:
@@ -267,23 +322,34 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
             if not cands:
                 continue
             try:
-                no_book = venues.book(c)[0]
+                no_book, yes_book = venues.book(c)
+                # NO bids are the complement of YES asks (the exit side of the bet)
+                no_bids = [[round(1.0 - x.price, 6), x.size] for x in yes_book][:BOOK_LEVELS]
             except Exception as e:  # noqa: BLE001 - a broken book must not stop the scan
                 log.warning("book %s: %s", c.key, e)
                 continue
+            mine: list[Opportunity] = []
+            books: list[tuple[OptionQuote, list[Level]]] = []
             for _, o in cands:
                 try:
                     oa = venues.opt_asks(o)
                 except Exception as e:  # noqa: BLE001
                     log.warning("option book %s: %s", o.key, e)
                     continue
+                books.append((o, oa))
                 opp, _why = price_pair(c, o, no_book, oa, spot, f, now)
                 if opp:
+                    mine.append(opp)
+                    opp.book_bet_bids = no_bids
                     note = getattr(venues, "quote_note", lambda _o: None)(o)
                     if note:
                         opp.notes.append(note)
                     st["pairs_priced"] += 1
                     priced.append(opp)
+            if mine:
+                top = max(mine, key=lambda x: x.apr)
+                top.alternatives = alternatives_of(top, mine)
+                top.combined = combine(c, books, no_book, f, now)
     best = best_per_contract(priced)
     res.opportunities = [o for o in best if passes(o, f) is None]
     res.rejected = [o for o in best if passes(o, f) is not None][:30]

@@ -96,6 +96,8 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
               Leg(no_c.venue, no_c.no_token or no_c.market_id, "buy", "NO", n, wn, cn, fn)],
         exits=[ExitRule("on_resolution", "hold both to settlement", "одна з ніг платить $1")],
         notes=notes,
+        book_bet=[[x.price, x.size] for x in yes_asks[:15]],
+        book_opt=[[x.price, x.size] for x in no_asks[:15]],
     )
 
 

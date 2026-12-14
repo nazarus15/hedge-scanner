@@ -409,3 +409,57 @@ def test_repo_config_loads():
     c = load(Path(__file__).parents[1] / "config" / "arb.yaml")
     assert {"BTC", "ETH", "SOL"} <= set(c.coins)
     assert c.filters.max_uncovered_days == 3
+
+
+# ---------- all profitable levels: ladder, pooled options, page details ----------
+
+def test_ladder_sums_to_walk_profit():
+    c, o = contract(), option()
+    opp, _ = price_pair(c, o, [Level(0.87, 1000), Level(0.88, 1000), Level(0.95, 1000)],
+                        [Level(900.0, 0.1), Level(1000.0, 5)], 60000.0, F0, NOW)
+    lad = opp.ladder
+    assert len(lad) >= 2 and all(step[3] > 0 for step in lad)      # every step profitable
+    assert lad[-1][4] == pytest.approx(sum(s[2] for s in lad))     # cumulative contracts
+    assert lad[-1][5] == pytest.approx(sum(s[2] * s[3] for s in lad))
+
+
+def test_walk_pool_takes_second_option_after_first_runs_out():
+    no = [(0.87, 3000.0)]
+    a = ("A", 10000.0, [(900.0, 0.1)], lambda p: 0.0)      # .09 per $ cover, room for 1000 NO
+    b = ("B", 5000.0, [(500.0, 10.0)], lambda p: 0.0)      # .10 per $ cover
+    w = pricing.walk_pool(no, [a, b], lambda p: 0.0, 1e9)
+    assert w.q["A"] == pytest.approx(0.1) and w.q["B"] == pytest.approx(2000 / 5000)
+    assert w.n == pytest.approx(3000)
+    assert [s[1] for s in w.steps] == ["A", "B"]           # cheapest per $ of cover first
+    # expensive option (.14 per $ > YES .13) is never taken
+    c_ = ("C", 10000.0, [(1400.0, 10.0)], lambda p: 0.0)
+    assert "C" not in pricing.walk_pool(no, [c_], lambda p: 0.0, 1e9).q
+
+
+def test_scan_attaches_alternatives_and_combined():
+    c = contract()
+    o1, o2 = option(strike=65000, ask=900), option(strike=60000, ask=480, bid=450)
+    v = FakeVenues([c], [o1, o2], {c.key: ([Level(0.87, 5000)], [])},
+                   {o1.key: [Level(900.0, 0.2)], o2.key: [Level(480.0, 20)]})
+    res = scan(cfg(), v, NOW)
+    (best,) = res.opportunities
+    assert len(best.alternatives) == 1
+    cb = best.combined
+    assert cb and len(cb["legs"]) == 2
+    assert cb["n"] > best.n_contracts                      # deeper than the single best option
+    assert cb["a"] == pytest.approx(cb["n"] - cb["capital"])
+
+
+def test_page_has_expandable_details_with_books(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    c = contract()
+    o1, o2 = option(strike=65000, ask=900), option(strike=60000, ask=480, bid=450)
+    v = FakeVenues([c], [o1, o2], {c.key: ([Level(0.87, 5000)], [Level(0.14, 300)])},
+                   {o1.key: [Level(900.0, 0.2)], o2.key: [Level(480.0, 20)]})
+    storage.save_run(db, scan(cfg(), v, NOW))
+    html = render(db)
+    assert "tr class=det hidden" in html and "onclick='tg(this,event)'" in html
+    assert "продавці (ми купуємо)" in html and "покупці (вихід зі ставки)" in html
+    assert "class='take'" in html or "class='part'" in html
+    assert "Усі прибуткові рівні стакана" in html and "всіх опціонів разом" in html
+    assert "0.860" in html                                 # NO bid = 1 - YES ask .14

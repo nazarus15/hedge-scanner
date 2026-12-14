@@ -45,6 +45,10 @@ def format_opportunity(o: Opportunity) -> str:
         if o.recovery_level:
             lines.append(f"H* = {o.recovery_level:,.6g} "
                          f"(запас {o.recovery_buffer:+.2%}): опціон продати до цього рівня")
+        if o.combined and o.combined["min_profit"] > o.min_profit:
+            cb = o.combined
+            lines.append(f"Усі прибуткові рівні {len(cb['legs'])} опціонів: капітал {_usd(cb['capital'])}, "
+                         f"мін. {_usd(cb['min_profit'])} (APR {cb['apr']:.0%})")
         if o.uncovered_days > 0:
             lines.append(f"⚠️ опціон спливає на {o.uncovered_days:.1f} дн. раніше: P(торкання у вікні) "
                          f"{o.uncovered_prob:.1%}, очікувана втрата {_usd(o.uncovered_loss)}")

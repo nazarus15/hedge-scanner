@@ -63,14 +63,14 @@ filters:
   min_profit_usd: 5          # guaranteed minimum (worst branch) in USD
   min_apr: 0.10              # guaranteed minimum, annualized
   min_capital_usd: 50        # smaller fills are noise (author's "APR 86 % on $0.81")
-  max_capital_usd: 5000      # book walk stops here (per opportunity)
+  max_capital_usd: 100000   # safety bound only: the walk takes every profitable level up to this
   max_uncovered_days: 3      # option may expire up to N days before the bet deadline
   min_days_left: 0.25        # skip contracts closing within 6 h
   max_option_spread: 0.35    # (ask - bid) / ask of the option; wider = untradeable
   min_barrier_distance: 0.005  # spot must be ≥ 0.5 % away from the barrier
   max_strike_distance: 0.6   # put strike ≤ H·1.6 / call strike ≥ H·0.4
   touch_exit_haircut: 0.01   # branch B: option sold 1 % below intrinsic (spread when deep ITM)
-  candidates_per_contract: 3 # option candidates priced with full order books
+  candidates_per_contract: 5 # options per contract priced with full books (best one + alternatives + combined)
 
 cross_venue:                 # Polymarket ↔ Kalshi, same coin / direction / level / deadline day
   min_profit_per_contract: 0.01

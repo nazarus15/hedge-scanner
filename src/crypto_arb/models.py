@@ -135,6 +135,17 @@ class Opportunity:
     exits: list[ExitRule] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     other_contract: Contract | None = None  # cross_venue: the second prediction market
+    # Order books at scan time, [[price, size], ...] best first (shown on the page; not used in math).
+    # reverse_hedge: book_bet = NO asks, book_bet_bids = NO bids, book_opt = option asks ($/coin, coins)
+    # cross_venue:   book_bet = YES asks of `contract`, book_opt = NO asks of `other_contract`
+    book_bet: list = field(default_factory=list)
+    book_bet_bids: list = field(default_factory=list)
+    book_opt: list = field(default_factory=list)
+    # Every profitable step of the book walk (before lot rounding), for the page:
+    # [NO price, option price $/coin, NO contracts, edge $/contract, cumulative contracts, cumulative profit]
+    ladder: list = field(default_factory=list)
+    alternatives: list = field(default_factory=list)   # other profitable options for the same contract
+    combined: dict | None = None    # all profitable levels of all candidate options together (see walk_pool)
 
     @property
     def capital(self) -> float:
