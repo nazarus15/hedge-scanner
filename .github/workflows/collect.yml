@@ -8,8 +8,12 @@ name: collect
 
 on:
   schedule:
-    - cron: "*/5 * * * *"     # every 5 min (GitHub may start it late or skip runs under load)
-  workflow_dispatch:          # "Run workflow" button for a manual run
+    - cron: "*/5 * * * *"     # backup only: GitHub runs it a few times a day at best; restarts the chain
+  workflow_dispatch:          # "Run workflow" button for a manual run; also the 5-minute chain (job `next`)
+    inputs:
+      chain:
+        description: "internal: queued by the previous run (keeps the 5-minute cadence)"
+        default: "false"
 
 permissions:
   contents: write             # force-push the database to the `data` branch
@@ -35,7 +39,11 @@ jobs:
     timeout-minutes: 20
     outputs:
       deploy: ${{ steps.gate.outputs.deploy }}
+      t0: ${{ steps.t0.outputs.t0 }}
     steps:
+      - id: t0
+        run: echo "t0=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -101,7 +109,8 @@ jobs:
         run: |
           last=$(cat data/last_deploy 2>/dev/null || echo 0)
           now=$(date -u +%s)
-          if [ $((now - last)) -ge "$DEPLOY_EVERY_S" ] || [ "${{ github.event_name }}" != "schedule" ]; then
+          manual=${{ github.event_name == 'workflow_dispatch' && inputs.chain != 'true' }}
+          if [ $((now - last)) -ge "$DEPLOY_EVERY_S" ] || [ "$manual" = "true" ]; then
             echo "$now" > data/last_deploy
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           else
@@ -152,3 +161,22 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # GitHub's cron fires a few times a day for this repo, so every run queues the next one ~5 min after
+  # its own start. The `collect` concurrency group keeps one pending run: a cron run and the chain merge
+  # instead of doubling. Stop: repository variable CHAIN_OFF = true (Settings -> Variables -> Actions).
+  next:
+    needs: [collect, deploy]
+    if: ${{ always() && github.ref == 'refs/heads/main' && vars.CHAIN_OFF != 'true' && needs.collect.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          T0: ${{ needs.collect.outputs.t0 }}
+        run: |
+          wait=$(( ${T0:-0} + 300 - $(date -u +%s) ))
+          if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
+          gh workflow run collect.yml --ref main -R "${{ github.repository }}" -f chain=true
