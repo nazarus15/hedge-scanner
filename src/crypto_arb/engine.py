@@ -46,8 +46,34 @@ def bet_fee_total(c: Contract, n: float, avg_price: float) -> float:
     return fees.bet_fee(c.venue, n, avg_price, c.fee_rate, c.fee_exponent)
 
 
-def opt_fee_rate(o: OptionQuote):
-    return lambda p: min(o.fee_rate * o.index, o.fee_cap * p)
+def opt_fee_rate(o: OptionQuote, maker: bool = False):
+    rate = o.maker_fee_rate if maker and o.maker_fee_rate is not None else o.fee_rate
+    return lambda p: min(rate * o.index, o.fee_cap * p)
+
+
+def bet_maker_fee_rate(c: Contract):
+    return (lambda p: fees.KALSHI_MAKER_K * p * (1.0 - p)) if c.venue == "kalshi" else (lambda p: 0.0)
+
+
+def limit_price(bid: float | None, ask: float | None, tick: float) -> float | None:
+    """Best resting BUY price: one tick above the best bid without touching the ask (join the bid when the
+    spread is a single tick); with no bid, one tick under the ask. None if the book is empty."""
+    if bid is None and ask is None:
+        return None
+    if bid is None:
+        return round(ask - tick, 10) if tick and ask - tick > 0 else ask
+    p = bid + tick if tick else bid
+    if ask is not None and p >= ask - 1e-12:
+        p = bid
+    return round(p, 10)
+
+
+def no_limit(c: Contract) -> float | None:
+    return limit_price(c.no_bid, c.no_ask, c.tick)
+
+
+def opt_limit(o: OptionQuote) -> float | None:
+    return limit_price(o.bid, o.ask, o.tick)
 
 
 def yes_equiv(c: Contract) -> float | None:
@@ -64,6 +90,26 @@ def top_edge(c: Contract, o: OptionQuote) -> float | None:
     if y is None or o.ask is None or cov <= 0:
         return None
     return y - (o.ask + opt_fee_rate(o)(o.ask)) / cov
+
+
+def bet_spread_ok(bid: float | None, ask: float | None, f: Filters) -> bool:
+    """A resting limit one tick over the bid is realistic only in a two-sided, narrow book."""
+    return bid is not None and ask is not None and bid > 0 and ask - bid <= f.maker_max_bet_spread + 1e-9
+
+
+def option_spread_ok(o: OptionQuote, f: Filters) -> bool:
+    return bool(o.bid and o.ask and (o.ask - o.bid) / o.ask <= f.maker_max_option_spread + 1e-9)
+
+
+def maker_edge(c: Contract, o: OptionQuote, f: Filters | None = None) -> float | None:
+    """Edge per $1 of payout with both legs bought by resting limit orders (maker fees)."""
+    if f is not None and not (bet_spread_ok(c.no_bid, c.no_ask, f) and option_spread_ok(o, f)):
+        return None
+    ln, lo = no_limit(c), opt_limit(o)
+    cov = cover(o.opt_type, o.strike, c.level)
+    if ln is None or lo is None or cov <= 0:
+        return None
+    return 1.0 - ln - bet_maker_fee_rate(c)(ln) - (lo + opt_fee_rate(o, True)(lo)) / cov
 
 
 # ---------- candidate selection ----------
@@ -97,14 +143,15 @@ def option_matches(c: Contract, o: OptionQuote, f: Filters) -> bool:
     return not (o.bid and (o.ask - o.bid) / o.ask > f.max_option_spread)
 
 
-def candidates(c: Contract, options: list[OptionQuote], f: Filters) -> list[tuple[float, OptionQuote]]:
+def candidates(c: Contract, options: list[OptionQuote], f: Filters,
+               execution: str = "taker") -> list[tuple[float, OptionQuote]]:
     """Best options for a contract by top-of-book edge (positive only), at most f.candidates_per_contract,
     with at most one expiry per strike (the earliest covering one is usually the cheapest)."""
     scored = []
     for o in options:
         if not option_matches(c, o, f):
             continue
-        e = top_edge(c, o)
+        e = maker_edge(c, o, f) if execution == "maker" else top_edge(c, o)
         if e is not None and e > 0:
             scored.append((e, o))
     scored.sort(key=lambda x: -x[0])
@@ -117,34 +164,74 @@ def _pm_round(n: float) -> float:
     return math.floor(n * 100.0 + 1e-9) / 100.0
 
 
-def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list[Level], spot: float,
-               f: Filters, now: datetime) -> tuple[Opportunity | None, str]:
-    """Walk both books, round to venue lots, compute both branches and the risk extras."""
-    cov = cover(o.opt_type, o.strike, c.level)
-    if cov <= 0 or not no_asks or not opt_asks:
-        return None, "empty book"
-    na = [(x.price, x.size) for x in no_asks]
-    oa = [(x.price, x.size) for x in opt_asks]
-    w = walk_books(na, oa, cov, bet_fee_rate(c), opt_fee_rate(o), f.max_capital_usd)
-    if w.n <= 0:
-        return None, "no edge in the books"
-
-    # Round the option to its lot, then size the bet to it (Q = N / cover)
-    q = round_qty(w.q, o.qty_step, o.min_qty)
+def _sizes(c: Contract, o: OptionQuote, q_raw: float, cov: float) -> tuple[float, float, str]:
+    """Round the option to its lot, then size the bet to it (Q = N / cover): (n, q, reason if zero)."""
+    q = round_qty(q_raw, o.qty_step, o.min_qty)
     if q <= 0:
-        return None, f"option size {w.q:.4f} below min order {o.min_qty}"
+        return 0.0, 0.0, f"option size {q_raw:.4f} below min order {o.min_qty}"
     n = q * cov
     n = math.floor(n + 1e-9) if c.venue == "kalshi" else _pm_round(n)
     if c.venue == "polymarket" and n < PM_MIN_SHARES:
-        return None, "bet below Polymarket minimum (5 shares)"
+        return 0.0, 0.0, "bet below Polymarket minimum (5 shares)"
     if n <= 0:
-        return None, "bet rounds to zero"
-    cost_bet, worst_no = cost_of(na, n)
-    cost_opt, worst_opt = cost_of(oa, q)
-    if math.isinf(cost_bet) or math.isinf(cost_opt):
-        return None, "book too thin after rounding"
-    fee_bet = bet_fee_total(c, n, cost_bet / n)
-    fee_opt = fees.option_fee(cost_opt / q, o.index, q, o.fee_rate, o.fee_cap)
+        return 0.0, 0.0, "bet rounds to zero"
+    return n, q, ""
+
+
+def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list[Level], spot: float,
+               f: Filters, now: datetime, execution: str = "taker") -> tuple[Opportunity | None, str]:
+    """Size and price one NO + option pair, then both branches and the risk extras.
+
+    taker: walk both ask books while the marginal pair is profitable (every profitable level).
+    maker: both legs as resting limit orders one tick above the best bid (limit_price), maker fees; the size
+           is the volume offered at the best ask of each leg (a proxy of the flow that can fill a limit).
+    """
+    cov = cover(o.opt_type, o.strike, c.level)
+    if cov <= 0:
+        return None, "no cover"
+    na = [(x.price, x.size) for x in no_asks]
+    oa = [(x.price, x.size) for x in opt_asks]
+    steps: list = []
+    if execution == "maker":
+        if not bet_spread_ok(c.no_bid, c.no_ask, f):
+            return None, "bet spread too wide for a limit order"
+        if not option_spread_ok(o, f):
+            return None, "option spread too wide (or no bid) for a limit order"
+        ln, lo = no_limit(c), opt_limit(o)
+        if ln is None or lo is None:
+            return None, "no quote for a limit order"
+        unit = ln + bet_maker_fee_rate(c)(ln) + (lo + opt_fee_rate(o, True)(lo)) / cov
+        if unit >= 1.0:
+            return None, "no edge at limit prices"
+        flow_no = na[0][1] if na else 0.0
+        flow_opt = (oa[0][1] if oa else (o.ask_size or 0.0)) * cov
+        n_raw = min(flow_no, flow_opt, f.max_capital_usd / unit)
+        if n_raw <= 0:
+            return None, "no visible flow to fill a limit"
+        n, q, why = _sizes(c, o, n_raw / cov, cov)
+        if not n:
+            return None, why
+        cost_bet, worst_no = n * ln, ln
+        cost_opt, worst_opt = q * lo, lo
+        fee_bet = fees.bet_fee_maker(c.venue, n, ln)
+        rate = o.maker_fee_rate if o.maker_fee_rate is not None else o.fee_rate
+        fee_opt = fees.option_fee(lo, o.index, q, rate, o.fee_cap)
+    else:
+        if not na or not oa:
+            return None, "empty book"
+        w = walk_books(na, oa, cov, bet_fee_rate(c), opt_fee_rate(o), f.max_capital_usd)
+        if w.n <= 0:
+            return None, "no edge in the books"
+        steps = w.steps
+        n, q, why = _sizes(c, o, w.q, cov)
+        if not n:
+            return None, why
+        cost_bet, worst_no = cost_of(na, n)
+        cost_opt, worst_opt = cost_of(oa, q)
+        if math.isinf(cost_bet) or math.isinf(cost_opt):
+            return None, "book too thin after rounding"
+        fee_bet = bet_fee_total(c, n, cost_bet / n)
+        fee_opt = fees.option_fee(cost_opt / q, o.index, q, o.fee_rate, o.fee_cap)
     sell_fee = option_sell_fee(o.fee_rate, o.fee_cap, cov, c.level, q)
     a, b = branches(n, cost_bet, fee_bet, q, cost_opt, fee_opt, cov, sell_fee, f.touch_exit_haircut)
     capital = cost_bet + fee_bet + cost_opt + fee_opt
@@ -188,6 +275,9 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
                               f"опціон спливає на {unc_days:.1f} дн. раніше за ставку: "
                               "перекласти або закрити"))
     notes = []
+    if execution == "maker":
+        notes.append(f"лімітні ордери: NO {worst_no:.3f}, опціон ${worst_opt:,.2f}/монета — виконання не "
+                     "гарантоване; спершу менш ліквідна нога, друга — після її виконання")
     if c.venue == "polymarket":
         notes.append("PM рахує вік свічки Binance 1m: торкання може бути шпилькою, опціон продавати одразу")
     if o.settlement == "inverse":
@@ -202,7 +292,7 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
         recovery_buffer=buf, uncovered_days=unc_days, uncovered_prob=unc_prob, uncovered_loss=unc_loss,
         bet_vol=bet_vol, option_iv=o.mark_iv, legs=legs, exits=exits, notes=notes,
         book_bet=[list(x) for x in na[:BOOK_LEVELS]], book_opt=[list(x) for x in oa[:BOOK_LEVELS]],
-        ladder=ladder_of(w.steps),
+        ladder=ladder_of(steps), execution=execution,
     )
     return opp, "ok"
 
@@ -317,7 +407,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
         for c in contracts:
             if contract_ok(c, spot, f, now):
                 continue
-            cands = candidates(c, options, f)
+            cands = candidates(c, options, f, cfg.execution)
             st["pairs_checked"] += 1
             if not cands:
                 continue
@@ -337,7 +427,13 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
                     log.warning("option book %s: %s", o.key, e)
                     continue
                 books.append((o, oa))
-                opp, _why = price_pair(c, o, no_book, oa, spot, f, now)
+                opp, _why = price_pair(c, o, no_book, oa, spot, f, now, cfg.execution)
+                if opp and cfg.execution == "maker":
+                    tk, _ = price_pair(c, o, no_book, oa, spot, f, now, "taker")
+                    if tk:   # the same trade at market: reference, ladder of profitable ask levels
+                        opp.taker_ref = {"n": tk.n_contracts, "capital": tk.capital,
+                                         "min_profit": tk.min_profit, "apr": tk.apr}
+                        opp.ladder = tk.ladder
                 if opp:
                     mine.append(opp)
                     opp.book_bet_bids = no_bids
@@ -353,7 +449,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     best = best_per_contract(priced)
     res.opportunities = [o for o in best if passes(o, f) is None]
     res.rejected = [o for o in best if passes(o, f) is not None][:30]
-    res.cross = cross_venue(res.contracts, venues, cfg, now)
+    res.cross = [o for o in cross_venue(res.contracts, venues, cfg, now) if passes(o, f) is None]
     st["cross"] = len(res.cross)
     res.stats = st
     return res

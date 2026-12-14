@@ -59,8 +59,18 @@ def parse(coin: str, family: str, instruments: list[dict], summaries: list[dict]
             mark_iv=iv / 100.0 if iv else None, index=index, min_qty=float(i["min_trade_amount"]),
             qty_step=float(i["min_trade_amount"]), settlement="inverse" if inverse else "linear",
             fee_rate=float(i.get("taker_commission", rate)), fee_cap=cap,
+            tick=_tick(i, bid) * mult, maker_fee_rate=fnum(i.get("maker_commission")),
         ))
     return out
+
+
+def _tick(i: dict, price: float | None) -> float:
+    """Deribit tick: tick_size, larger above the tick_size_steps thresholds (price in venue units)."""
+    t = float(i.get("tick_size") or 0.0)
+    for step in i.get("tick_size_steps") or []:
+        if price is not None and price > float(step["above_price"]):
+            t = float(step["tick_size"])
+    return t
 
 
 def asks(http: Http, q: OptionQuote) -> list[Level]:

@@ -53,6 +53,10 @@ def format_opportunity(o: Opportunity) -> str:
             lines.append(f"⚠️ опціон спливає на {o.uncovered_days:.1f} дн. раніше: P(торкання у вікні) "
                          f"{o.uncovered_prob:.1%}, очікувана втрата {_usd(o.uncovered_loss)}")
         lines.append(c.url)
+    if o.execution == "maker":
+        t = o.taker_ref
+        lines.append("Маркетом: " + (f"мін. {_usd(t['min_profit'])}, APR {t['apr']:.0%}" if t else
+                                     "не прибутково — лише лімітами"))
     if o.notes:
         lines.append("ℹ️ " + "; ".join(o.notes))
     lines.append(PAGE)

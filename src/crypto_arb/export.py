@@ -28,7 +28,7 @@ tr.det>td{background:#12151c;padding:10px 12px;text-align:left;white-space:norma
 .book{flex:1 1 300px;min-width:260px;border:1px solid #262a33;border-radius:6px;padding:6px}
 .book h4{margin:0 0 4px;font-size:13px;color:#cfd6df;font-weight:600}
 .book table{font-size:12px}.book td,.book th{padding:2px 6px;position:static}
-tr.take td{background:#14301f}tr.part td{background:#2a2a14}
+tr.take td{background:#14301f}tr.ours td{background:#13284a;color:#9cc4ff;font-weight:600}tr.part td{background:#2a2a14}
 .plan td,.plan th{padding:2px 6px;font-size:12px}
 """
 
@@ -50,23 +50,43 @@ def _ts(s: str) -> str:
     return datetime.fromisoformat(s).strftime("%d.%m %H:%M")
 
 
-def _book(title: str, levels: list, take: float | None, price_fmt: str, size_fmt: str, note: str = "") -> str:
-    """One order book side; rows our order would fill are highlighted (green: whole level, yellow: part)."""
-    if not levels:
+def _usd0(x: float) -> str:
+    return f"${x:,.0f}" if abs(x) >= 100 else f"${x:,.2f}"
+
+
+def _book(title: str, levels: list, take: float | None, price_fmt: str, size_fmt: str, note: str = "",
+          ours: float | None = None, ours_size: float | None = None) -> str:
+    """One order book side with volumes in units and in USD (price x size; prices are USD per unit).
+    Rows our order would fill are highlighted (green: whole level, yellow: part);
+    ours: our resting limit (bids, best first) shown as its own row at its place in the queue."""
+    if not levels and ours is None:
         return f"<div class=book><h4>{escape(title)}</h4><p class=muted>порожньо / немає даних</p></div>"
-    left, rows, cum = take or 0.0, [], 0.0
+    left, rows, cum, cum_usd, took_usd = take or 0.0, [], 0.0, 0.0, 0.0
+    mine = (f"<tr class=ours><td>{price_fmt.format(ours)}</td><td>{size_fmt.format(ours_size or 0)}</td>"
+            f"<td>{_usd0(ours * (ours_size or 0))}</td><td colspan=3>◀ наш ліміт</td></tr>"
+            if ours is not None else "")
     for price, size in levels:
+        if mine and price < ours - 1e-12:
+            rows.append(mine)
+            mine = ""
         got = min(size, left) if left > 1e-12 else 0.0
         left -= got
         cum += size
+        cum_usd += price * size
+        took_usd += price * got
         cls = "take" if got and got >= size - 1e-9 else ("part" if got else "")
         rows.append(f"<tr class='{cls}'><td>{price_fmt.format(price)}</td><td>{size_fmt.format(size)}</td>"
-                    f"<td>{size_fmt.format(cum)}</td><td>{size_fmt.format(got) if got else ''}</td></tr>")
+                    f"<td>{_usd0(price * size)}</td><td>{size_fmt.format(cum)}</td><td>{_usd0(cum_usd)}</td>"
+                    f"<td>{f'{size_fmt.format(got)} · {_usd0(price * got)}' if got else ''}</td></tr>")
+    if mine:
+        rows.append(mine)
     tail = f"<p class=warn>Стакан тонший за угоду: бракує {size_fmt.format(left)}</p>" if left > 1e-9 else ""
-    head = "<tr><th>Ціна</th><th>Обсяг</th><th>Наростом</th><th>Беремо</th></tr>" if take is not None else \
-        "<tr><th>Ціна</th><th>Обсяг</th><th>Наростом</th><th></th></tr>"
+    total = f"<small>Разом у показаних рівнях: {size_fmt.format(cum)} = {_usd0(cum_usd)}" + \
+        (f" · угода бере {_usd0(took_usd)}" if took_usd else "") + "</small>"
+    head = ("<tr><th>Ціна</th><th>Обсяг</th><th>Обсяг $</th><th>Наростом</th><th>Наростом $</th>"
+            f"<th>{'Беремо' if take is not None else ''}</th></tr>")
     return (f"<div class=book><h4>{escape(title)}</h4>{f'<small>{escape(note)}</small>' if note else ''}"
-            f"<table>{head}{''.join(rows)}</table>{tail}</div>")
+            f"<table>{head}{''.join(rows)}</table>{total}{tail}</div>")
 
 
 def _plan(o: dict) -> str:
@@ -83,22 +103,38 @@ def _plan(o: dict) -> str:
             + (f"<ul>{exits}</ul>" if exits else "") + (f"<ul class=muted>{notes}</ul>" if notes else ""))
 
 
+def _taker_ref(o: dict) -> str:
+    t = o.get("taker_ref")
+    if o.get("execution") != "maker":
+        return ""
+    if not t:
+        return "<p class=muted>Маркетом (з продавців стакана) ця угода не прибуткова — лише лімітами.</p>"
+    return (f"<p class=muted>Для порівняння, маркетом: капітал ${t['capital']:,.0f}, мін. "
+            f"<span class={_cls(t['min_profit'])}>${t['min_profit']:,.2f}</span>, APR {t['apr']:.0%}.</p>")
+
+
 def _hedge_detail(o: dict) -> str:
     c, op = o["contract"], o["option"] or {}
     bid = op.get("bid")
-    opt_note = (f"найкращий bid {_f(bid, '${:,.2f}')} · IV {_f(op.get('mark_iv'), '{:.0%}')} · "
-                f"мін. лот {op.get('min_qty', '')} · ціни в $ за 1 {o['coin']}")
-    return _plan(o) + "<div class=books>" + "".join([
-        _book(f"NO {c['venue']} — продавці (ми купуємо)", o.get("book_bet", []), o["n_contracts"],
-              "{:.3f}", "{:,.2f}", "ціна за контракт, $1 виплата"),
-        _book(f"NO {c['venue']} — покупці (вихід зі ставки)", o.get("book_bet_bids", []), None,
-              "{:.3f}", "{:,.2f}"),
-        _book(f"{op.get('venue', '')} {op.get('instrument', '')} — продавці (ми купуємо)", o.get("book_opt", []),
-              o["option_qty"], "${:,.2f}", "{:,.4g}", opt_note),
-    ]) + "</div>" + _ladder(o) + _alternatives(o)
+    maker = o.get("execution") == "maker"
+    lim_no = o["cost_bet"] / o["n_contracts"]
+    lim_opt = o["cost_option"] / o["option_qty"] if o["option_qty"] else None
+    opt_note = (f"найкращий bid {_f(bid, '${:,.2f}')} · ask {_f(op.get('ask'), '${:,.2f}')} · "
+                f"IV {_f(op.get('mark_iv'), '{:.0%}')} · мін. лот {op.get('min_qty', '')} · ціни в $ за 1 {o['coin']}")
+    if maker:
+        opt_note = f"наш ліміт ${lim_opt:,.2f} · " + opt_note
+    return _plan(o) + _taker_ref(o) + "<div class=books>" + "".join([
+        _book(f"NO {c['venue']} — продавці" + ("" if maker else " (ми купуємо)"), o.get("book_bet", []),
+              None if maker else o["n_contracts"], "{:.3f}", "{:,.2f}", "ціна за контракт, $1 виплата"),
+        _book(f"NO {c['venue']} — покупці" + (" (тут стоїть наш ліміт)" if maker else " (вихід зі ставки)"),
+              o.get("book_bet_bids", []), None, "{:.3f}", "{:,.2f}",
+              ours=lim_no if maker else None, ours_size=o["n_contracts"]),
+        _book(f"{op.get('venue', '')} {op.get('instrument', '')} — продавці" + ("" if maker else " (ми купуємо)"),
+              o.get("book_opt", []), None if maker else o["option_qty"], "${:,.2f}", "{:,.4g}", opt_note),
+    ]) + "</div>" + _ladder(o, maker) + _alternatives(o)
 
 
-def _ladder(o: dict) -> str:
+def _ladder(o: dict, maker: bool = False) -> str:
     """Every profitable step of the walk: where the edge comes from and where it ends."""
     lad = o.get("ladder") or []
     if not lad:
@@ -107,7 +143,8 @@ def _ladder(o: dict) -> str:
         f"<tr><td>{i}</td><td>{p_no:.3f}</td><td>${p_opt:,.2f}</td><td>{dn:,.2f}</td>"
         f"<td class={_cls(edge)}>{edge:+.4f}</td><td>{cum_n:,.2f}</td><td class={_cls(cum_p)}>${cum_p:,.2f}</td></tr>"
         for i, (p_no, p_opt, dn, edge, cum_n, cum_p) in enumerate(lad, 1))
-    return ("<h4>Усі прибуткові рівні стакана (по кроках, до округлення лотів, без комісії продажу і haircut)</h4>"
+    title = ("Якщо брати маркетом — прибуткові рівні продавців" if maker else "Усі прибуткові рівні стакана")
+    return (f"<h4>{title} (по кроках, до округлення лотів, без комісії продажу і haircut)</h4>"
             "<table class=plan><tr><th>#</th><th>NO</th><th>Опціон</th><th>Контрактів</th><th>Перевага/контр.</th>"
             f"<th>Наростом</th><th>Прибуток наростом</th></tr>{rows}</table>")
 
@@ -139,6 +176,14 @@ def _alternatives(o: dict) -> str:
 
 def _cross_detail(o: dict) -> str:
     c, oc = o["contract"], o["other_contract"]
+    if o.get("execution") == "maker":
+        n = o["n_contracts"]
+        return _plan(o) + _taker_ref(o) + "<div class=books>" + "".join([
+            _book(f"YES {c['venue']} — продавці", o.get("book_bet", []), None, "{:.3f}", "{:,.0f}",
+                  f"наш ліміт YES {o['cost_bet'] / n:.3f}"),
+            _book(f"NO {oc['venue']} — продавці", o.get("book_opt", []), None, "{:.3f}", "{:,.0f}",
+                  f"наш ліміт NO {o['cost_option'] / n:.3f}"),
+        ]) + "</div>"
     return _plan(o) + "<div class=books>" + "".join([
         _book(f"YES {c['venue']} — продавці", o.get("book_bet", []), o["n_contracts"], "{:.3f}", "{:,.0f}"),
         _book(f"NO {oc['venue']} — продавці", o.get("book_opt", []), o["n_contracts"], "{:.3f}", "{:,.0f}"),
@@ -229,6 +274,7 @@ def render(db) -> str:
         hedges = [o for o in opps if o["strategy"] == "reverse_hedge" and o["passed"]]
         near = [o for o in opps if o["strategy"] == "reverse_hedge" and not o["passed"]]
         cross = [o for o in opps if o["strategy"] == "cross_venue"]
+        mode = next((o.get("execution", "taker") for o in opps), "maker")
         health = json.loads(run["health"] or "{}")
         stats = json.loads(run["stats"] or "{}")
         spots = json.loads(run["spots"] or "{}")
@@ -242,6 +288,8 @@ def render(db) -> str:
             f"<td>{json.loads(h['stats'] or '{}').get('contracts', '')}</td></tr>"
             for h in storage.history(db, 3))
         body = f"""
+<p>Режим виконання: <b>{'лімітні ордери (maker)' if mode == 'maker' else 'маркет (taker)'}</b>
+<small class=muted>— config/arb.yaml → execution</small></p>
 <p class=muted>Останнє сканування: {_ts(run['ts'])} UTC · контрактів {stats.get('contracts', 0)} ·
 опціонів {stats.get('options', 0)} · пар перевірено {stats.get('pairs_checked', 0)}, оцінено
 {stats.get('pairs_priced', 0)}</p><div>{pills}</div><p class=muted>{spot_s}</p>
@@ -258,8 +306,8 @@ def render(db) -> str:
 <h1>Предікт ↔ опціони: сканер арбітражу</h1>
 <p class=muted>NO на «ціна торкнеться H» + пут (K&gt;H) / кол (K&lt;H): гілка A — не торкнулось, B — торкнулось
 і опціон продано. Мін. = гірша гілка мінус очікувана втрата у вікні без покриття. H* — рівень, до якого ще можна
-продати опціон без збитку. Клік по рядку — план угоди і стакани на момент сканування (зелене — рівні,
-які угода забирає повністю, жовте — частково). <a href="../">← турнірний сканер</a></p>
+продати опціон без збитку. Клік по рядку — план угоди і стакани на момент сканування (синє — де стоїть наш лімітний ордер; у режимі
+маркет зелене — рівні, які угода забирає повністю, жовте — частково). <a href="../">← турнірний сканер</a></p>
 {body}
 <p class=muted>Згенеровано {now} UTC. Скринінг, не торговий сигнал. Рішення і виконання — вручну.</p>
 </body></html>"""

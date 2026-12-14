@@ -44,9 +44,16 @@ def parse(coin: str, base: str, info: dict, tickers: list[dict], marks: list[dic
             strike=float(s["strikePrice"]), expiry=ts_ms(s["expiryDate"]), bid=bid or None, ask=ask or None,
             bid_size=None, ask_size=None, mark_iv=iv.get(s["symbol"]), index=index,
             min_qty=float(s.get("minQty") or 0.01) * unit, qty_step=float(s.get("minQty") or 0.01) * unit,
-            settlement="linear", fee_rate=rate, fee_cap=cap,
+            settlement="linear", fee_rate=rate, fee_cap=cap, tick=_tick(s),
         ))
     return out
+
+
+def _tick(s: dict) -> float:
+    for flt in s.get("filters") or []:
+        if flt.get("filterType") == "PRICE_FILTER":
+            return float(flt.get("tickSize") or 0)
+    return 0.0
 
 
 def asks(http: Http, q: OptionQuote) -> list[Level]:

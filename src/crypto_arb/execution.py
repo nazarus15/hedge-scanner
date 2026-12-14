@@ -18,6 +18,7 @@ from .models import TOUCH_DOWN, Opportunity
 
 TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
+PENDING_HOURS = 24.0        # maker: a limit not filled by then -> finish the trade at market or cancel
 
 
 def plan_of(o: Opportunity, capital_cap: float) -> dict:
@@ -35,6 +36,12 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         "legs": [dict(leg.__dict__, qty=leg.qty * s, est_cost_usd=leg.est_cost_usd * s,
                       est_fee_usd=leg.est_fee_usd * s) for leg in o.legs],
         "exits": [e.__dict__ for e in o.exits],
+        "execution": o.execution,
+        # limit prices: bet $/contract; second leg: option $/coin or the other market's $/contract
+        "limits": {"bet": o.cost_bet / o.n_contracts if o.n_contracts else 0.0,
+                   "opt": (o.cost_option / o.option_qty) if o.option_qty else
+                          (o.cost_option / o.n_contracts if o.n_contracts else 0.0)},
+        "filled": {"bet": o.execution != "maker", "opt": o.execution != "maker"},
     }
     if o.option:
         p["option"] = {"venue": o.option.venue, "instrument": o.option.instrument, "key": o.option.key,
@@ -61,7 +68,9 @@ class PaperExecutor:
     def open(self, o: Opportunity, now: datetime | None = None) -> int | None:
         if storage.has_position(self.db, o.key):
             return None
-        return storage.insert_position(self.db, o.key, plan_of(o, self.capital), now or datetime.now(UTC))
+        status = "pending" if o.execution == "maker" else "open"
+        return storage.insert_position(self.db, o.key, plan_of(o, self.capital), now or datetime.now(UTC),
+                                       status)
 
     def monitor(self, res, venues, now: datetime | None = None) -> list[str]:
         """Update every open paper position from this scan's data; returns human events for alerts."""
@@ -72,13 +81,69 @@ class PaperExecutor:
         for row in storage.open_positions(self.db):
             p = json.loads(row["plan"])
             try:
-                ev = self._step(row, p, contracts, options, res.spots.get(p["coin"]), venues, now)
+                if row["status"] == "pending":
+                    ev = self._fill(row, p, contracts, options, venues, now)
+                else:
+                    ev = self._step(row, p, contracts, options, res.spots.get(p["coin"]), venues, now)
             except Exception as e:  # noqa: BLE001 - one position must not stop the monitor
                 ev = None
                 storage.update_position(self.db, row["id"], event=f"monitor error: {e}"[:200], now=now)
             if ev:
                 events.append(ev)
         return events
+
+    def _fill(self, row, p: dict, contracts: dict, options: dict, venues, now: datetime) -> str | None:
+        """Maker: a resting limit is filled once the market offers at or below it (best ask <= limit)."""
+        pid, lim, filled = row["id"], p["limits"], p["filled"]
+        title = f"#{pid} {p['coin']} {p['contract']['title']}"
+        cross = p["strategy"] == "cross_venue"
+        c = contracts.get(p["contract"]["key"])
+        if c is None or (c.yes_bid or 0) >= TOUCHED_YES_BID:      # resolved or touched while pending
+            if filled["bet"] and not filled["opt"]:
+                loss = -(p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"])
+                storage.update_position(self.db, pid, status="touched", pnl=loss,
+                                        event="touched with one leg filled", now=now)
+                return f"⚠️ paper {title}: торкнулось, коли виконалась лише одна нога — P&L ${loss:+.2f}"
+            storage.update_position(self.db, pid, status="cancelled", pnl=0.0,
+                                    event="cancelled: market moved before the limits filled", now=now)
+            return None
+        bet_ask = c.yes_ask if cross else c.no_ask
+        if not filled["bet"] and bet_ask is not None and bet_ask <= lim["bet"] + 1e-9:
+            filled["bet"] = True
+        if cross:
+            oc = contracts.get(p["other"]["key"])
+            second_ask = oc.no_ask if oc else None
+        else:
+            oq = options.get(p["option"]["key"])
+            second_ask = oq.ask if oq else None
+        if not filled["opt"] and second_ask is not None and second_ask <= lim["opt"] + 1e-9:
+            filled["opt"] = True
+        storage.update_plan(self.db, pid, p)
+        if filled["bet"] and filled["opt"]:
+            storage.update_position(self.db, pid, status="open", event="limits filled", now=now)
+            return f"📄 paper {title}: обидва ліміти виконані — позиція відкрита"
+        opened = datetime.fromisoformat(row["opened"])
+        if (now - opened).total_seconds() / 3600.0 < PENDING_HOURS:
+            return None
+        if not filled["bet"] and not filled["opt"]:
+            storage.update_position(self.db, pid, status="cancelled", pnl=0.0,
+                                    event=f"cancelled: limits not filled in {PENDING_HOURS:.0f} h", now=now)
+            return None
+        # one leg filled: finish the other at market (legging cost reduces both branches)
+        leg = "opt" if filled["bet"] else "bet"
+        ask = second_ask if leg == "opt" else bet_ask
+        if ask is None:
+            return None
+        qty = (p["q"] if not cross else p["n"]) if leg == "opt" else p["n"]
+        extra = max(ask - lim[leg], 0.0) * qty
+        p["capital"] += extra
+        p["profit_not_touched"] -= extra
+        p["profit_touched"] -= extra
+        filled[leg] = True
+        storage.update_plan(self.db, pid, p)
+        storage.update_position(self.db, pid, status="open", now=now,
+                                event=f"legging: {leg} leg bought at market {ask:.4g}, +${extra:.2f}")
+        return f"⚠️ paper {title}: друга нога докуплена маркетом за {ask:.4g}, дорожче на ${extra:.2f}"
 
     def _state(self, cp: dict, contracts: dict, venues) -> dict:
         c = contracts.get(cp["key"])

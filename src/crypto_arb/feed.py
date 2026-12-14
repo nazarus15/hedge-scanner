@@ -106,7 +106,7 @@ def collect(cfg: Config, http: Http, contracts: list[Contract], spots: dict[str,
         spot = spots.get(c.coin)
         if contract_ok(c, spot, f, now):
             continue
-        for _, o in candidates(c, [o for o in options if o.coin == c.coin], f):
+        for _, o in candidates(c, [o for o in options if o.coin == c.coin], f, cfg.execution):
             want.setdefault(o.key, o)
     books = {}
     for o in list(want.values())[:MAX_BOOKS]:

@@ -44,6 +44,7 @@ def parse(coin: str, instruments: list[dict], tickers: list[dict], summary: list
             ask_size=asz * unit if asz else None, mark_iv=vol.get(t["instId"]), index=index,
             min_qty=float(i.get("minSz") or 1) * unit, qty_step=float(i.get("lotSz") or 1) * unit,
             settlement="inverse" if inverse else "linear", fee_rate=rate, fee_cap=cap, contract_unit=unit,
+            tick=float(i.get("tickSz") or 0) * mult,
         ))
     return out
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 
+KALSHI_MAKER_K = 0.0175    # maker (resting limit) fee on Kalshi markets that charge one: conservative here
 KALSHI_K = 0.07            # taker fee per contract = ceil(0.07 * C * P * (1 - P)), rounded up to the cent
 
 # Options: taker fee = rate * index per coin unit, capped at cap * option price
@@ -32,6 +33,15 @@ def polymarket_fee(shares: float, price: float, rate: float, exponent: float = 1
     if shares <= 0 or rate <= 0:
         return 0.0
     return shares * rate * (price * (1.0 - price)) ** exponent
+
+
+def bet_fee_maker(venue: str, contracts: float, price: float) -> float:
+    """Fee of a resting limit order that gets filled: Kalshi maker fee, Polymarket nothing (takerOnly)."""
+    if venue == "kalshi":
+        return kalshi_fee(contracts, price, KALSHI_MAKER_K)
+    if venue == "polymarket":
+        return 0.0
+    raise ValueError(f"unknown prediction venue {venue!r}")
 
 
 def bet_fee(venue: str, contracts: float, price: float, rate: float = 0.0, exponent: float = 1.0) -> float:

@@ -43,6 +43,7 @@ class Contract:
     fee_rate: float = 0.0              # venue fee parameters (fees.py)
     fee_exponent: float = 1.0
     liquidity: float | None = None
+    tick: float = 0.01                 # price step of a limit order ($ per contract)
 
     @property
     def no_ask(self) -> float | None:
@@ -79,6 +80,8 @@ class OptionQuote:
     fee_rate: float            # taker fee per coin unit as a fraction of the index
     fee_cap: float             # fee cap as a fraction of the option price
     contract_unit: float = 1.0 # coin units per size unit of the venue's order book (OKX BTC: 0.01)
+    tick: float = 0.0          # limit price step in USD per coin (0 = unknown: join the bid)
+    maker_fee_rate: float | None = None   # maker fee as a fraction of the index (None: same as taker)
 
     @property
     def key(self) -> str:
@@ -146,6 +149,8 @@ class Opportunity:
     ladder: list = field(default_factory=list)
     alternatives: list = field(default_factory=list)   # other profitable options for the same contract
     combined: dict | None = None    # all profitable levels of all candidate options together (see walk_pool)
+    execution: str = "taker"        # maker: both legs as resting limit orders; taker: walk the asks
+    taker_ref: dict | None = None   # maker mode: the same trade done at market, for comparison
 
     @property
     def capital(self) -> float:

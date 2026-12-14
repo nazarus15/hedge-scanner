@@ -53,6 +53,7 @@ def parse(coin: str, instruments: list[dict], tickers: list[dict]) -> list[Optio
             bid_size=fnum(t.get("bid1Size")), ask_size=fnum(t.get("ask1Size")),
             mark_iv=fnum(t.get("markIv")), index=index, min_qty=float(lot.get("minOrderQty") or 0.01),
             qty_step=float(lot.get("qtyStep") or 0.01), settlement="linear", fee_rate=rate, fee_cap=cap,
+            tick=float((i.get("priceFilter") or {}).get("tickSize") or 0),
         ))
     return out
 

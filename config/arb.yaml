@@ -48,6 +48,10 @@ coins:
     bybit: DOGE
     binance: DOGE
 
+# maker: both legs as resting limit orders one tick above the best bid (cheapest; fills not guaranteed,
+#        paper trades fill only when the market offers at the limit); taker: buy from the asks at once
+execution: maker
+
 venues:
   polymarket: true
   kalshi: true
@@ -70,10 +74,17 @@ filters:
   min_barrier_distance: 0.005  # spot must be ≥ 0.5 % away from the barrier
   max_strike_distance: 0.6   # put strike ≤ H·1.6 / call strike ≥ H·0.4
   touch_exit_haircut: 0.01   # branch B: option sold 1 % below intrinsic (spread when deep ITM)
+  maker_max_bet_spread: 0.03     # limit orders only where the bet spread is <= 3c (else they rarely fill)
+  maker_max_option_spread: 0.15  # ... and the option spread is <= 15 % of the ask, with a bid present
   candidates_per_contract: 5 # options per contract priced with full books (best one + alternatives + combined)
 
 cross_venue:                 # Polymarket ↔ Kalshi, same coin / direction / level / deadline day
   min_profit_per_contract: 0.01
+
+channel:                     # Telegram channel posts (bot = TELEGRAM_BOT_TOKEN, must be a channel admin)
+  id:                        # "@channel_name" or "-100…"; empty: TELEGRAM_CHANNEL_ID or auto-discovered
+  digest_every_min: 60       # all deals that can be opened now
+  new_window_min: 120        # every scan (5 min): post a deal not seen during the last 2 h
 
 alerts:
   min_apr: 0.15

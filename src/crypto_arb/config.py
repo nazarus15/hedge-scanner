@@ -23,6 +23,8 @@ class Filters:
     max_strike_distance: float = 0.6
     touch_exit_haircut: float = 0.01
     candidates_per_contract: int = 5
+    maker_max_bet_spread: float = 0.03      # maker: NO/YES ask - bid at most 3c, else a limit rarely fills
+    maker_max_option_spread: float = 0.15   # maker: option (ask - bid) / ask at most 15 %
 
 
 @dataclass
@@ -36,6 +38,10 @@ class Config:
     alert_repeat_hours: float = 12.0
     paper_auto_open: bool = True
     paper_capital: float = 1000.0
+    channel_id: str | None = None      # Telegram channel (@name or -100...); else env / auto-discovery
+    channel_digest_min: float = 60.0   # digest of all openable deals every N minutes
+    channel_new_window_min: float = 120.0  # a deal is "new" if not seen during the last N minutes
+    execution: str = "maker"           # maker: resting limit orders on both legs; taker: walk the asks
     feed_max_age_min: float = 25.0     # Bybit/Binance quotes from the owner's PC older than this are ignored
 
     def enabled(self, venue: str) -> bool:
@@ -57,5 +63,9 @@ def load(path: str | Path = DEFAULT_CONFIG) -> Config:
         alert_repeat_hours=float(al.get("repeat_hours", 12.0)),
         paper_auto_open=bool(pa.get("auto_open", True)),
         paper_capital=float(pa.get("capital_usd", 1000.0)),
+        execution=str(raw.get("execution", "maker")),
+        channel_id=(raw.get("channel") or {}).get("id"),
+        channel_digest_min=float((raw.get("channel") or {}).get("digest_every_min", 60)),
+        channel_new_window_min=float((raw.get("channel") or {}).get("new_window_min", 120)),
         feed_max_age_min=float((raw.get("feed") or {}).get("max_age_min", 25.0)),
     )

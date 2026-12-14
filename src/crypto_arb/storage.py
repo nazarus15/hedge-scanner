@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS opportunities (
 );
 CREATE INDEX IF NOT EXISTS opp_key ON opportunities(key);
 CREATE TABLE IF NOT EXISTS alerts (key TEXT PRIMARY KEY, ts TEXT NOT NULL, apr REAL);
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS channel_seen (key TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT);
 CREATE TABLE IF NOT EXISTS paper_positions (
   id INTEGER PRIMARY KEY, key TEXT NOT NULL, opened TEXT NOT NULL, status TEXT NOT NULL,
   plan TEXT NOT NULL, closed TEXT, pnl REAL, mtm REAL, events TEXT DEFAULT '[]'
@@ -73,6 +75,16 @@ def prune(db: sqlite3.Connection, keep_days: float = 30.0) -> None:
     db.commit()
 
 
+def meta_get(db: sqlite3.Connection, k: str) -> str | None:
+    r = db.execute("SELECT v FROM meta WHERE k = ?", (k,)).fetchone()
+    return r["v"] if r else None
+
+
+def meta_set(db: sqlite3.Connection, k: str, v: str) -> None:
+    db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (k, v))
+    db.commit()
+
+
 def alerted_recently(db: sqlite3.Connection, key: str, hours: float, now: datetime) -> bool:
     r = db.execute("SELECT ts FROM alerts WHERE key = ?", (key,)).fetchone()
     return bool(r) and datetime.fromisoformat(r["ts"]) > now - timedelta(hours=hours)
@@ -104,7 +116,8 @@ def history(db: sqlite3.Connection, days: float = 7.0) -> list[sqlite3.Row]:
 # ---------- paper positions ----------
 
 def open_positions(db: sqlite3.Connection) -> list[sqlite3.Row]:
-    return db.execute("SELECT * FROM paper_positions WHERE status = 'open' ORDER BY id").fetchall()
+    return db.execute("SELECT * FROM paper_positions WHERE status IN ('open', 'pending') "
+                      "ORDER BY id").fetchall()
 
 
 def all_positions(db: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]:
@@ -112,15 +125,20 @@ def all_positions(db: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]
 
 
 def has_position(db: sqlite3.Connection, key: str) -> bool:
-    return db.execute("SELECT 1 FROM paper_positions WHERE key = ? AND status = 'open'", (key,)).fetchone() \
-        is not None
+    return db.execute("SELECT 1 FROM paper_positions WHERE key = ? AND status IN ('open', 'pending')",
+                      (key,)).fetchone() is not None
 
 
-def insert_position(db: sqlite3.Connection, key: str, plan: dict, now: datetime) -> int:
+def insert_position(db: sqlite3.Connection, key: str, plan: dict, now: datetime, status: str = "open") -> int:
     cur = db.execute("INSERT INTO paper_positions(key, opened, status, plan) VALUES (?,?,?,?)",
-                     (key, iso(now), "open", dumps(plan)))
+                     (key, iso(now), status, dumps(plan)))
     db.commit()
     return cur.lastrowid
+
+
+def update_plan(db: sqlite3.Connection, pid: int, plan: dict) -> None:
+    db.execute("UPDATE paper_positions SET plan = ? WHERE id = ?", (dumps(plan), pid))
+    db.commit()
 
 
 def update_position(db: sqlite3.Connection, pid: int, *, status: str | None = None, pnl: float | None = None,

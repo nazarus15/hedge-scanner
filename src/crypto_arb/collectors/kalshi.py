@@ -41,6 +41,7 @@ def parse_market(m: dict, coin: str, series: str) -> Contract | None:
         url=f"https://kalshi.com/markets/{series.lower()}", yes_bid=yb if yb else None,
         yes_ask=ya if ya and ya < 1 else None, family=family_of(series),
         liquidity=fnum(m.get("open_interest_fp")),
+        tick=0.001 if "deci" in (m.get("price_level_structure") or "") else 0.01,
     )
 
 

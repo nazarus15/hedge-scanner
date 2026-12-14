@@ -11,9 +11,9 @@ from crypto_arb.alerts import dispatch, format_opportunity, should_alert
 from crypto_arb.collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from crypto_arb.config import Config, Filters, load
 from crypto_arb.cross import pairs, price_cross
-from crypto_arb.engine import candidates, contract_ok, price_pair, scan, top_edge
+from crypto_arb.engine import candidates, contract_ok, limit_price, price_pair, scan, top_edge
 from crypto_arb.execution import PaperExecutor, plan_of
-from crypto_arb.export import render
+from crypto_arb.export import _book, render
 from crypto_arb.models import (
     SRC_BINANCE_1M,
     SRC_CF_TRIMMED,
@@ -280,8 +280,8 @@ class FakeVenues:
         return self.st[market_id]
 
 
-def cfg(**kw):
-    return Config(coins={"BTC": {}}, venues={}, filters=Filters(**kw))
+def cfg(execution="taker", **kw):
+    return Config(coins={"BTC": {}}, venues={}, filters=Filters(**kw), execution=execution)
 
 
 def test_scan_end_to_end_with_fakes():
@@ -463,3 +463,104 @@ def test_page_has_expandable_details_with_books(tmp_path):
     assert "class='take'" in html or "class='part'" in html
     assert "Усі прибуткові рівні стакана" in html and "всіх опціонів разом" in html
     assert "0.860" in html                                 # NO bid = 1 - YES ask .14
+
+
+# ---------- maker (limit order) execution ----------
+
+def test_limit_price_improves_bid_without_crossing():
+    assert limit_price(0.85, 0.87, 0.01) == pytest.approx(0.86)     # one tick above the bid
+    assert limit_price(0.86, 0.87, 0.01) == pytest.approx(0.86)     # one-tick spread: join the bid
+    assert limit_price(None, 0.87, 0.01) == pytest.approx(0.86)     # empty bid side: under the ask
+    assert limit_price(850.0, 900.0, 0.0) == 850.0                   # unknown tick: join the bid
+    assert limit_price(None, None, 0.01) is None
+
+
+def test_maker_pricing_uses_limits_and_maker_fees():
+    c = contract(venue="kalshi", yes_bid=0.13, yes_ask=0.15)          # NO bid .85, ask .87
+    o = option(ask=900, bid=850)
+    o.tick = 5.0
+    opp, why = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    assert why == "ok" and opp.execution == "maker"
+    assert opp.legs[0].limit_price == pytest.approx(0.86)
+    assert opp.cost_option / opp.option_qty == pytest.approx(855.0)
+    # size = flow at the best asks: min(3000 NO, 0.2 coin x 10000 cover) = 2000 NO, q = 0.2
+    assert opp.n_contracts == 2000 and opp.option_qty == pytest.approx(0.2)
+    assert opp.fee_bet == fees.kalshi_fee(2000, 0.86, fees.KALSHI_MAKER_K)
+    tk, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "taker")
+    assert opp.min_profit > tk.min_profit                              # limits are cheaper than market
+
+
+def test_scan_maker_mode_attaches_taker_reference():
+    c, o = contract(), option()
+    v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [])}, {o.key: [Level(900.0, 50)]})
+    (opp,) = scan(cfg("maker"), v, NOW).opportunities
+    assert opp.execution == "maker" and opp.taker_ref and opp.taker_ref["min_profit"] < opp.min_profit
+
+
+def test_paper_maker_fills_only_when_market_reaches_limit(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    paper = PaperExecutor(db, capital=1000)
+    pid = paper.open(opp, NOW)
+    assert storage.all_positions(db)[0]["status"] == "pending"
+
+    class R:
+        contracts, options, spots = [c], [o], {"BTC": 60000.0}
+
+    paper.monitor(R, FakeVenues([], [], {}, {}), NOW + timedelta(hours=1))   # asks .87 / 900: no fill
+    assert storage.all_positions(db)[0]["status"] == "pending"
+    c2 = contract(yes_bid=0.14, yes_ask=0.15)                                # NO ask .86 = our limit
+    o2 = option(ask=850, bid=840)                                            # option ask = our limit
+
+    class R2:
+        contracts, options, spots = [c2], [o2], {"BTC": 60000.0}
+
+    ev = paper.monitor(R2, FakeVenues([], [], {}, {}), NOW + timedelta(hours=2))
+    row = storage.all_positions(db)[0]
+    assert row["id"] == pid and row["status"] == "open" and "виконані" in ev[0]
+
+
+def test_paper_maker_one_leg_then_market_after_timeout(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    paper = PaperExecutor(db, capital=1000)
+    paper.open(opp, NOW)
+    plan0 = json.loads(storage.open_positions(db)[0]["plan"])
+
+    class R:   # NO limit filled, option still at 900
+        contracts, options, spots = [contract(yes_bid=0.14, yes_ask=0.15)], [o], {"BTC": 60000.0}
+
+    paper.monitor(R, FakeVenues([], [], {}, {}), NOW + timedelta(hours=1))
+    ev = paper.monitor(R, FakeVenues([], [], {}, {}), NOW + timedelta(hours=25))
+    row = storage.all_positions(db)[0]
+    plan = json.loads(row["plan"])
+    extra = (900.0 - 850.0) * plan0["q"]
+    assert row["status"] == "open" and "маркетом" in ev[0]
+    assert plan["capital"] == pytest.approx(plan0["capital"] + extra)
+
+
+def test_page_maker_shows_our_limit_in_bids(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    c, o = contract(), option()
+    v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [Level(0.14, 300), Level(0.15, 500)])},
+                   {o.key: [Level(900.0, 50)]})
+    storage.save_run(db, scan(cfg("maker"), v, NOW))
+    html = render(db)
+    assert "лімітні ордери (maker)" in html and "◀ наш ліміт" in html and "Для порівняння, маркетом" in html
+
+
+def test_book_shows_usd_volumes():
+    html = _book("NO", [[0.87, 1000.0], [0.9, 500.0]], 1200.0, "{:.3f}", "{:,.2f}")
+    assert "Обсяг $" in html and "$870" in html and "$1,320" in html     # 870 + 450 cumulative
+    assert "200.00 · $180" in html and "угода бере $1,050" in html       # partial level: 200 x .90
+
+
+def test_maker_rejects_wide_spreads():
+    wide_bet = contract(yes_bid=0.01, yes_ask=0.20)                  # NO .80 / .99
+    _, why = price_pair(wide_bet, option(), [Level(0.99, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
+    assert why.startswith("bet spread too wide")
+    no_bid = option(bid=None)
+    _, why = price_pair(contract(), no_bid, [Level(0.87, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
+    assert "option spread" in why

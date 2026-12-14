@@ -18,7 +18,8 @@ from crypto_arb.venues import LiveVenues
 
 
 def cfg(**kw):
-    return Config(coins={"BTC": {"bybit": "BTC", "binance": "BTC"}}, venues={}, filters=Filters(**kw))
+    return Config(coins={"BTC": {"bybit": "BTC", "binance": "BTC"}}, venues={}, filters=Filters(**kw),
+                  execution="taker")
 
 
 def test_models_roundtrip_through_json():
