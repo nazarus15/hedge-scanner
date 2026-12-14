@@ -11,3 +11,5 @@ data/raw/
 .claude/settings.local.json
 .claude/worktrees/
 *.zip
+data/feed.json
+data/contracts.json
