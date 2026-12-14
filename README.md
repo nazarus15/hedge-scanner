@@ -43,6 +43,19 @@ python -m hedge_scanner dashboard --open                          # локаль
 - Груповий формат (`groups`, `round_robin`, `swiss`, …) — ⛔ з поясненням: фаворит може програти матч
   групи і все одно виграти титул, тоді перекат втрачено, а NO програє — мінус весь бюджет.
 
+## Крипто: арбітраж предікт ↔ опціони (`python -m crypto_arb`)
+Окремий сканер стратегії «NO на "ціна торкнеться H" (Polymarket/Kalshi) + пут/кол на Deribit/OKX».
+Сторінка: https://nazarus15.github.io/hedge-scanner/arb/ (оновлення кожні 10 хв, GitHub Actions).
+```bash
+python -m crypto_arb scan              # зібрати все, порахувати, записати data/arb.db (алерти — друк)
+python -m crypto_arb scan --notify     # те саме + Telegram (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)
+python -m crypto_arb export            # site/arb/index.html
+python -m crypto_arb calc --n 10145 --no 0.87 --bet-fee 80 --type put --strike 65000 --level 55000 \
+  --premium 900 --opt-fee 25 --sell-fee 0 --haircut 0      # A = B = $300.80
+```
+Пороги — `config/arb.yaml`. Paper-позиції — симуляція (нічого не купується). Bybit/Binance з США
+заблоковані: потрібен VPS у ЄС. Деталі стратегії, нюанси правил і ризики — `docs/PREDICT_OPTIONS_ARB_SPEC.md`.
+
 ## Дашборд
 
 Локальна сторінка для зручного перегляду бази `data/scanner.db`. Без нових залежностей і без інтернету

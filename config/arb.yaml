@@ -1,0 +1,82 @@
+# Prediction markets ↔ options arbitrage scanner (python -m crypto_arb). Read-only: no orders are placed.
+# Coins: the ones with the largest prediction-market volume AND listed options (checked 14.12.2026).
+#   pm:      name in Polymarket slugs (what-price-will-<pm>-hit-...)
+#   kalshi:  Kalshi series one-touch prefixes (KX<code>MINMON / MAXMON / MINY / MAXY)
+#   options: venues and their instrument families
+coins:
+  BTC:
+    pm: bitcoin
+    kalshi: [KXBTCMINMON, KXBTCMAXMON, KXBTCMINY, KXBTCMAXY, KXBTXMINW, KXBTCMAXW, KXBTCMAXD]
+    deribit: [BTC, BTC_USDC]
+    okx: BTC-USD
+    bybit: BTC
+    binance: BTC
+  ETH:
+    pm: ethereum
+    kalshi: [KXETHMINMON, KXETHMAXMON, KXETHMINY, KXETHMAXY]
+    deribit: [ETH, ETH_USDC]
+    okx: ETH-USD
+    bybit: ETH
+    binance: ETH
+  SOL:
+    pm: solana
+    kalshi: [KXSOLMINMON, KXSOLMAXMON, KXSOLMINY, KXSOLMAXY]
+    deribit: [SOL_USDC]
+    okx: SOL-USD_UM       # linear, USD-margined
+    bybit: SOL
+    binance: SOL
+  XRP:
+    pm: xrp
+    kalshi: [KXXRPMINMON, KXXRPMAXMON, KXXRPMINY, KXXRPMAXY]
+    deribit: [XRP_USDC]
+    bybit: XRP
+    binance: XRP
+  HYPE:
+    pm: hyperliquid
+    kalshi: [KXHYPEMINMON, KXHYPEMAXMON, KXHYPEMINY, KXHYPEMAXY]
+    deribit: [HYPE_USDC]
+    okx: HYPE-USD_UM
+    bybit: HYPE
+  BNB:                 # options only on Bybit/Binance (blocked from US servers: needs an EU VPS)
+    pm: bnb
+    kalshi: [KXBNBMINMON, KXBNBMAXMON, KXBNBMINY, KXBNBMAXY]
+    bybit: BNB
+    binance: BNB
+  DOGE:
+    pm: dogecoin
+    kalshi: [KXDOGEMINMON, KXDOGEMAXMON, KXDOGEMINY, KXDOGEMAXY]
+    bybit: DOGE
+    binance: DOGE
+
+venues:
+  polymarket: true
+  kalshi: true
+  deribit: true
+  okx: true
+  bybit: true          # geo-blocks US IPs (GitHub Actions): skipped with a warning there
+  binance: true        # same
+
+filters:
+  min_profit_usd: 5          # guaranteed minimum (worst branch) in USD
+  min_apr: 0.10              # guaranteed minimum, annualized
+  min_capital_usd: 50        # smaller fills are noise (author's "APR 86 % on $0.81")
+  max_capital_usd: 5000      # book walk stops here (per opportunity)
+  max_uncovered_days: 3      # option may expire up to N days before the bet deadline
+  min_days_left: 0.25        # skip contracts closing within 6 h
+  max_option_spread: 0.35    # (ask - bid) / ask of the option; wider = untradeable
+  min_barrier_distance: 0.005  # spot must be ≥ 0.5 % away from the barrier
+  max_strike_distance: 0.6   # put strike ≤ H·1.6 / call strike ≥ H·0.4
+  touch_exit_haircut: 0.01   # branch B: option sold 1 % below intrinsic (spread when deep ITM)
+  candidates_per_contract: 3 # option candidates priced with full order books
+
+cross_venue:                 # Polymarket ↔ Kalshi, same coin / direction / level / deadline day
+  min_profit_per_contract: 0.01
+
+alerts:
+  min_apr: 0.15
+  min_profit_usd: 10
+  repeat_hours: 12           # the same opportunity is re-sent only after this
+
+paper:
+  auto_open: true            # paper-trade every alerted opportunity (validation, no real orders)
+  capital_usd: 1000          # paper size per position (scaled down from the walked size)

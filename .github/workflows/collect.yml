@@ -1,11 +1,14 @@
-# Hourly odds collection + public read-only dashboard on GitHub Pages.
-# Runs on GitHub's servers (US): Polymarket and Kalshi public APIs are reachable without VPN.
-# The tool never places orders; secrets (optional Telegram alerts) live in repository secrets.
+# Every 10 min: crypto prediction<->options arbitrage scan (python -m crypto_arb).
+# Hourly (inside the same runs): tournament odds collection (python -m hedge_scanner).
+# Both pages are deployed together to GitHub Pages: / (tournaments) and /arb/ (crypto).
+# Runs on GitHub's servers (US): Polymarket, Kalshi, Deribit and OKX are reachable; Bybit and Binance
+# geo-block US IPs and are skipped with a warning. The tool never places orders; secrets (optional
+# Telegram alerts) live in repository secrets.
 name: collect
 
 on:
   schedule:
-    - cron: "17 * * * *"      # every hour at :17 UTC (GitHub may start it 5–30 min late)
+    - cron: "7-59/10 * * * *" # every 10 min (GitHub may start it late or skip runs under load)
   workflow_dispatch:          # "Run workflow" button for a manual run
 
 permissions:
@@ -23,6 +26,7 @@ env:
     CFP 2026
     NBA Cup 2026
   SETTLE_HOUR_UTC: "06"       # results of finished markets are fetched once a day
+  HOURLY_EVERY_S: "3300"      # tournament collection runs when the last one is older than this
 
 jobs:
   collect:
@@ -44,17 +48,34 @@ jobs:
           mkdir -p data site
           if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
             git fetch --depth 1 origin data
-            git show FETCH_HEAD:scanner.db > data/scanner.db
-            echo "restored $(stat -c %s data/scanner.db) bytes"
+            for f in scanner.db arb.db last_hourly; do
+              if git cat-file -e "FETCH_HEAD:$f" 2>/dev/null; then
+                git show "FETCH_HEAD:$f" > "data/$f"
+                echo "restored $f: $(stat -c %s "data/$f") bytes"
+              fi
+            done
           else
             echo "no data branch yet: starting a new database"
           fi
 
-      - name: Collect
+      - name: Crypto arbitrage scan
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m crypto_arb scan --notify || echo "::warning::crypto_arb scan failed"
+
+      - name: Tournament collection (hourly)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          last=$(cat data/last_hourly 2>/dev/null || echo 0)
+          now=$(date -u +%s)
+          if [ $((now - last)) -lt "$HOURLY_EVERY_S" ] && [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "tournament collection ran $(( (now - last) / 60 )) min ago: skipped"
+            exit 0
+          fi
+          echo "$now" > data/last_hourly
           while IFS= read -r t; do
             [ -n "$t" ] && python -m hedge_scanner watch add "$t"
           done <<< "$WATCH"
@@ -65,24 +86,29 @@ jobs:
           fi
 
       - name: Save database (branch `data`, one commit, force-pushed)
-        if: ${{ !cancelled() && hashFiles('data/scanner.db') != '' }}
+        if: ${{ !cancelled() && (hashFiles('data/scanner.db') != '' || hashFiles('data/arb.db') != '') }}
         env:
           TOKEN: ${{ github.token }}
         run: |
           tmp=$(mktemp -d)
-          cp data/scanner.db "$tmp/"
+          for f in scanner.db arb.db last_hourly; do [ -f "data/$f" ] && cp "data/$f" "$tmp/"; done
           cd "$tmp"
           git init -q -b data
           git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" \
-            add scanner.db
+            add -A
           git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" \
             commit -qm "data $(date -u +%FT%TZ)"
           git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
 
-      - name: Build page
-        if: ${{ !cancelled() && hashFiles('data/scanner.db') != '' }}
+      - name: Build pages
+        if: ${{ !cancelled() }}
         run: |
-          python -m hedge_scanner dashboard --export site/index.html
+          if [ -f data/scanner.db ]; then
+            python -m hedge_scanner dashboard --export site/index.html || echo "::warning::dashboard failed"
+          fi
+          if [ -f data/arb.db ]; then
+            python -m crypto_arb export --out site/arb/index.html || echo "::warning::arb export failed"
+          fi
           touch site/.nojekyll
 
       - uses: actions/upload-pages-artifact@v3

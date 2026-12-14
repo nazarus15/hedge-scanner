@@ -1,0 +1,411 @@
+"""crypto_arb: math control numbers, collectors on live-captured fixtures, engine, cross, storage, paper."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from crypto_arb import fees, pricing, storage
+from crypto_arb.alerts import dispatch, format_opportunity, should_alert
+from crypto_arb.collectors import binance, bybit, deribit, kalshi, okx, polymarket
+from crypto_arb.config import Config, Filters, load
+from crypto_arb.cross import pairs, price_cross
+from crypto_arb.engine import candidates, contract_ok, price_pair, scan, top_edge
+from crypto_arb.execution import PaperExecutor, plan_of
+from crypto_arb.export import render
+from crypto_arb.models import (
+    SRC_BINANCE_1M,
+    SRC_CF_TRIMMED,
+    TOUCH_DOWN,
+    TOUCH_UP,
+    Contract,
+    Level,
+    OptionQuote,
+)
+
+FX = Path(__file__).parent / "fixtures" / "arb"
+NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+
+
+def fx(name):
+    return json.loads((FX / name).read_text(encoding="utf-8"))
+
+
+# ---------- math control numbers (spec §1) ----------
+
+def test_control_example_q_star_and_equal_branches():
+    """N 10145, NO .87, bet fee $80, put 65k at $900 + $25 fee, H 55k: Q* = 1.0145, A = B = +$300.80."""
+    cov = pricing.cover("put", 65000, 55000)
+    assert cov == 10000
+    q = 10145 / cov
+    assert q == pytest.approx(1.0145)
+    a, b = pricing.branches(10145, 10145 * 0.87, 80, q, q * 900, 25, cov, 0.0, 0.0)
+    # capital = 8826.15 + 80 + 913.05 + 25 = 9844.20
+    assert a == pytest.approx(300.80, abs=0.005)
+    assert b == pytest.approx(a)
+    assert pricing.recovery_level("put", 65000, q, 9844.20) == pytest.approx(55296.5, abs=0.1)
+
+
+@pytest.mark.parametrize(("strike", "bound"), [(60000, 650), (65000, 1300), (70000, 1950)])
+def test_premium_bounds_for_yes_013(strike, bound):
+    """YES .13, H 55k: the hedge exists iff premium/cover < .13 -> K 60k < $650, 65k < $1300, 70k < $1950."""
+    cov = pricing.cover("put", strike, 55000)
+    assert cov * 0.13 == pytest.approx(bound)
+
+
+def test_cover_wrong_side_is_zero():
+    assert pricing.cover("put", 50000, 55000) == 0
+    assert pricing.cover("call", 60000, 55000) == 0
+    assert pricing.cover("call", 50000, 55000) == 5000
+
+
+def test_kalshi_fee_rounds_up_to_cent():
+    assert fees.kalshi_fee(100, 0.5) == 1.75            # 0.07*100*.25 = 1.75 exactly
+    assert fees.kalshi_fee(1, 0.97) == 0.01             # 0.002037 -> 1 cent
+    assert fees.kalshi_fee(10, 0.9) == 0.07             # 0.063 -> 7 cents
+
+
+def test_option_fee_cap():
+    # 0.0003 * 50000 = $15 per coin, but capped at 12.5 % of a $40 option = $5
+    assert fees.option_fee(40, 50000, 2, 0.0003, 0.125) == pytest.approx(10.0)
+    assert fees.option_fee(1000, 50000, 2, 0.0003, 0.125) == pytest.approx(30.0)
+
+
+def test_touch_prob_and_implied_vol_roundtrip():
+    p = pricing.touch_prob(50000, 45000, 30 / 365, 0.6)
+    assert 0 < p < 1
+    v = pricing.implied_touch_vol(p, 50000, 45000, 30 / 365)
+    assert v == pytest.approx(0.6, rel=1e-6)
+    assert pricing.touch_prob(50000, 45000, 0, 0.6) == 0
+
+
+def test_walk_books_stops_at_zero_edge_and_capital():
+    no = [(0.87, 1000.0), (0.95, 1000.0)]
+    opt = [(900.0, 0.5), (1100.0, 5.0)]
+    w = pricing.walk_books(no, opt, 10000.0, lambda p: 0.0, lambda p: 0.0, 1e9)
+    # first pair: edge .13 - .09 > 0, 1000 NO / 0.1 opt; then NO .87 vs opt 1100: .13 - .11 > 0 -> NO lvl 1
+    # then NO .95 vs 1100: .05 - .11 < 0 -> stop
+    assert w.n == pytest.approx(1000.0)
+    assert w.q == pytest.approx(0.1)
+    capped = pricing.walk_books(no, opt, 10000.0, lambda p: 0.0, lambda p: 0.0, 500.0)
+    assert capped.cost_bet + capped.cost_opt == pytest.approx(500.0)
+
+
+def test_round_qty():
+    assert pricing.round_qty(1.2345, 0.1, 0.1) == pytest.approx(1.2)
+    assert pricing.round_qty(0.05, 0.1, 0.1) == 0.0
+
+
+# ---------- collectors on live fixtures ----------
+
+def test_polymarket_parse_event_skips_closed_and_reads_fee():
+    ev = fx("pm_event.json")[0]
+    cs = polymarket.parse_event(ev, "ETH", "yearly")
+    assert cs, "at least one open level"
+    assert all(c.source == SRC_BINANCE_1M and c.no_token for c in cs)
+    assert all(c.fee_rate == pytest.approx(0.01) for c in cs)
+    closed = {float(m["groupItemTitle"].split()[-1].replace(",", "")) for m in ev["markets"] if m["closed"]}
+    assert not closed & {c.level for c in cs}
+
+
+def test_polymarket_family_and_level():
+    assert polymarket.family_of("what-price-will-bitcoin-hit-on-december-15-2026", "bitcoin") == "daily"
+    assert polymarket.family_of("what-price-will-bitcoin-hit-december-14-20-2026", "bitcoin") == "weekly"
+    assert polymarket.family_of("what-price-will-bitcoin-hit-in-december-2026", "bitcoin") == "monthly"
+    assert polymarket.family_of("what-price-will-bitcoin-hit-before-2027", "bitcoin") == "yearly"
+    assert polymarket.family_of("bitcoin-above-on-december-15", "bitcoin") is None
+    assert polymarket.parse_level("↓ 40,000") == (TOUCH_DOWN, 40000.0)
+    assert polymarket.parse_level("↑ 0.45") == (TOUCH_UP, 0.45)
+
+
+def test_polymarket_book_sides():
+    b = fx("pm_book.json")
+    no = polymarket.parse_book_asks(b)
+    yes = polymarket.parse_book_yes_asks(b)
+    assert no == sorted(no, key=lambda x: x.price)
+    assert yes and all(0 < x.price < 1 for x in yes)
+    # complementary book: best YES ask + best NO ask >= 1 (no free money inside one book)
+    assert yes[0].price + no[0].price >= 1 - 1e-9
+
+
+def test_kalshi_parse_markets_and_book():
+    cs = [kalshi.parse_market(m, "ETH", "KXETHMINMON") for m in fx("kalshi_markets.json")["markets"]]
+    cs = [c for c in cs if c]
+    assert cs and all(c.kind == TOUCH_DOWN and c.source == SRC_CF_TRIMMED for c in cs)
+    assert all(c.family == "monthly" for c in cs)
+    d = fx("kalshi_book.json")
+    no = kalshi.parse_book_no_asks(d)
+    yes = kalshi.parse_book_yes_asks(d)
+    assert no[0].price == pytest.approx(0.97)     # best YES bid .03 -> NO ask .97
+    assert yes[0].price == pytest.approx(0.05)    # best NO bid .95 -> YES ask .05
+
+
+def test_kalshi_status():
+    assert kalshi.parse_status({"status": "settled", "result": "no"}) == \
+        {"closed": True, "yes_won": False, "yes_bid": None}
+    assert kalshi.parse_status({"status": "active", "yes_bid_dollars": "0.2"})["closed"] is False
+
+
+def test_deribit_parse_converts_inverse_to_usd():
+    qs = deribit.parse("ETH", "ETH", fx("deribit_instruments.json"), fx("deribit_summary.json"))
+    assert qs
+    q = next(x for x in qs if x.ask)
+    s = next(s for s in fx("deribit_summary.json") if s["instrument_name"] == q.instrument)
+    assert q.settlement == "inverse"
+    assert q.ask == pytest.approx(s["ask_price"] * s["estimated_delivery_price"])
+    assert q.min_qty > 0 and q.fee_rate == pytest.approx(0.0003)
+
+
+def test_okx_parse_units():
+    idx = float(fx("okx_index.json")[0]["idxPx"])
+    qs = okx.parse("ETH", fx("okx_instruments.json"), fx("okx_tickers.json"), fx("okx_summary.json"), idx)
+    assert qs
+    q = next(x for x in qs if x.ask)
+    i = next(i for i in fx("okx_instruments.json") if i["instId"] == q.instrument)
+    unit = float(i["ctVal"]) * float(i["ctMult"])
+    assert q.contract_unit == pytest.approx(unit)
+    assert q.min_qty == pytest.approx(float(i["minSz"]) * unit)
+    t = next(t for t in fx("okx_tickers.json") if t["instId"] == q.instrument)
+    assert q.ask == pytest.approx(float(t["askPx"]) * idx)
+
+
+def test_bybit_parse_synthetic():
+    """UNVERIFIED venue (geo-blocked from US): shape from the public docs."""
+    inst = [{"symbol": "BTC-27DEC26-40000-P", "optionsType": "Put", "deliveryTime": "1798358400000",
+             "lotSizeFilter": {"minOrderQty": "0.01", "qtyStep": "0.01"}}]
+    tick = [{"symbol": "BTC-27DEC26-40000-P", "bid1Price": "300", "ask1Price": "320", "bid1Size": "1",
+             "ask1Size": "2", "markIv": "0.55", "indexPrice": "46800"}]
+    (q,) = bybit.parse("BTC", inst, tick)
+    assert (q.opt_type, q.strike, q.ask, q.min_qty) == ("put", 40000.0, 320.0, 0.01)
+
+
+def test_binance_parse_synthetic():
+    info = {"optionSymbols": [{"symbol": "BTC-261227-40000-P", "underlying": "BTCUSDT", "side": "PUT",
+                               "strikePrice": "40000", "expiryDate": 1798358400000, "unit": 1,
+                               "minQty": "0.01"}]}
+    tick = [{"symbol": "BTC-261227-40000-P", "bidPrice": "300", "askPrice": "320"}]
+    (q,) = binance.parse("BTC", "BTC", info, tick, [{"symbol": "BTC-261227-40000-P", "markIV": "0.5"}], 46800)
+    assert (q.opt_type, q.ask, q.mark_iv) == ("put", 320.0, 0.5)
+
+
+# ---------- engine ----------
+
+def contract(venue="polymarket", kind=TOUCH_DOWN, level=55000.0, yes_bid=0.13, yes_ask=0.14, days=30, **kw):
+    return Contract(venue=venue, coin="BTC", kind=kind, level=level, window_start=NOW - timedelta(days=1),
+                    window_end=NOW + timedelta(days=days), source=SRC_BINANCE_1M,
+                    market_id=f"{venue}-{level}",
+                    title=f"BTC {level}", url="https://x", yes_bid=yes_bid, yes_ask=yes_ask, no_token="tok",
+                    family="monthly", **kw)
+
+
+def option(strike=65000.0, ask=900.0, bid=850.0, days=31, opt_type="put", venue="deribit"):
+    return OptionQuote(venue=venue, coin="BTC", instrument=f"BTC-{strike:g}-{opt_type[0].upper()}",
+                       opt_type=opt_type, strike=strike, expiry=NOW + timedelta(days=days), bid=bid, ask=ask,
+                       bid_size=None, ask_size=None, mark_iv=0.6, index=60000.0, min_qty=0.1, qty_step=0.1,
+                       settlement="inverse", fee_rate=0.0003, fee_cap=0.125)
+
+
+F0 = Filters(touch_exit_haircut=0.0, max_capital_usd=1e9, min_capital_usd=0, min_profit_usd=0, min_apr=0)
+
+
+def test_price_pair_matches_hand_calc():
+    c, o = contract(), option()
+    opp, why = price_pair(c, o, [Level(0.87, 20000)], [Level(900.0, 50)], 60000.0, F0, NOW)
+    assert why == "ok"
+    # walk fills until the option book or the NO book ends: NO 20000 needs 2.0 options -> q = 2.0, n = 20000
+    assert opp.option_qty == pytest.approx(2.0)
+    assert opp.n_contracts == pytest.approx(20000)
+    fee_bet = fees.polymarket_fee(20000, 0.87, 0.0)         # fee_rate 0 in this contract
+    fee_opt = fees.option_fee(900, 60000, 2.0, 0.0003, 0.125)
+    cap = 20000 * 0.87 + fee_bet + 1800 + fee_opt
+    assert opp.capital == pytest.approx(cap)
+    assert opp.profit_not_touched == pytest.approx(20000 - cap)
+    sell = fees.option_fee(10000, 55000, 2.0, 0.0003, 0.125)
+    assert opp.profit_touched == pytest.approx(2.0 * 10000 - sell - cap)
+    assert opp.uncovered_days == 0 and opp.uncovered_loss == 0
+    assert [leg.outcome for leg in opp.legs] == ["NO", "put"]
+
+
+def test_price_pair_uncovered_window_costs_expected_loss():
+    c, o = contract(days=30), option(days=28)
+    opp, _ = price_pair(c, o, [Level(0.87, 20000)], [Level(900.0, 50)], 60000.0, F0, NOW)
+    assert opp.uncovered_days == pytest.approx(2.0)
+    assert 0 < opp.uncovered_prob < 0.2
+    assert opp.min_profit < min(opp.profit_not_touched, opp.profit_touched)
+    assert any(e.trigger == "before_expiry" for e in opp.exits)
+
+
+def test_candidates_filter_side_and_expiry():
+    c = contract()
+    good = option()
+    wrong_side = option(strike=50000)                 # put below the barrier: no cover
+    call = option(opt_type="call", strike=50000)
+    too_early = option(days=20)                       # 10 days uncovered > max 3
+    expensive = option(ask=2000, bid=1900)            # 2000/10000 = .2 > YES .13 -> no edge
+    got = [o for _, o in candidates(c, [good, wrong_side, call, too_early, expensive], Filters())]
+    assert got == [good]
+    assert top_edge(c, good) == pytest.approx(0.13 - (900 + min(0.0003 * 60000, 0.125 * 900)) / 10000)
+
+
+def test_contract_ok_rejects_spot_through_barrier():
+    c = contract(level=55000)
+    assert contract_ok(c, 55100, Filters(), NOW) == "spot at/through the barrier"
+    assert contract_ok(c, 60000, Filters(), NOW) is None
+    up = contract(kind=TOUCH_UP, level=70000)
+    assert contract_ok(up, 69900, Filters(), NOW) == "spot at/through the barrier"
+
+
+class FakeVenues:
+    def __init__(self, contracts, options, books, opt_books, statuses=None):
+        self.c, self.o, self.b, self.ob, self.st = contracts, options, books, opt_books, statuses or {}
+
+    def contracts(self, coin, spec, health):
+        health.setdefault("polymarket", {"ok": True, "n": len(self.c), "error": ""})
+        return [c for c in self.c if c.coin == coin]
+
+    def options(self, coin, spec, health):
+        return [o for o in self.o if o.coin == coin]
+
+    def spots(self, coins):
+        return {"BTC": 60000.0}
+
+    def book(self, c):
+        return self.b[c.key]
+
+    def opt_asks(self, o):
+        return self.ob[o.key]
+
+    def status(self, venue, market_id):
+        return self.st[market_id]
+
+
+def cfg(**kw):
+    return Config(coins={"BTC": {}}, venues={}, filters=Filters(**kw))
+
+
+def test_scan_end_to_end_with_fakes():
+    c, o = contract(), option()
+    v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [])}, {o.key: [Level(900.0, 50)]})
+    res = scan(cfg(), v, NOW)
+    assert len(res.opportunities) == 1
+    opp = res.opportunities[0]
+    assert opp.min_profit > 5 and opp.apr > 0.10
+    assert res.stats["pairs_priced"] == 1
+
+
+def test_scan_rejects_below_thresholds():
+    c, o = contract(yes_bid=0.10, yes_ask=0.11), option(ask=950, bid=900)
+    v = FakeVenues([c], [o], {c.key: ([Level(0.90, 2000)], [])}, {o.key: [Level(950.0, 50)]})
+    res = scan(cfg(min_apr=5.0), v, NOW)
+    assert not res.opportunities and res.rejected
+
+
+# ---------- cross venue ----------
+
+def test_cross_pairs_and_pricing_safe_direction():
+    pm = contract(venue="polymarket", yes_bid=0.04, yes_ask=0.05)
+    ks = contract(venue="kalshi", yes_bid=0.08, yes_ask=0.09)
+    assert pairs([pm, ks]) == [(pm, ks)]
+    c = Config(coins={}, venues={}, filters=Filters(max_capital_usd=1e9))
+    opp = price_cross(pm, ks, [Level(0.05, 1000)], [Level(0.92, 1000)], c, NOW)
+    fee_k = fees.kalshi_fee(1000, 0.92)
+    assert opp.min_profit == pytest.approx(1000 - 50 - 920 - fee_k)
+    assert "безпечний" in opp.notes[0]
+    risky = price_cross(ks, pm, [Level(0.05, 1000)], [Level(0.92, 1000)], c, NOW)
+    assert "РИЗИК" in risky.notes[0]
+    assert should_alert(opp, Config(coins={}, venues={}, alert_min_apr=0, alert_min_profit=0))
+    assert not should_alert(risky, Config(coins={}, venues={}, alert_min_apr=0, alert_min_profit=0))
+
+
+def test_cross_pairs_need_same_level_and_deadline():
+    pm = contract(venue="polymarket")
+    assert pairs([pm, contract(venue="kalshi", level=56000)]) == []
+    assert pairs([pm, contract(venue="kalshi", days=40)]) == []
+
+
+# ---------- storage, alerts, paper, export ----------
+
+def _opp():
+    c, o = contract(), option()
+    opp, _ = price_pair(c, o, [Level(0.87, 2000)], [Level(900.0, 50)], 60000.0, F0, NOW)
+    return opp
+
+
+def test_alert_text_has_manual_line_and_dedup(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    opp = _opp()
+    text = format_opportunity(opp)
+    assert "Рішення і виконання — вручну" in text and "H*" in text
+    c = Config(coins={}, venues={}, alert_min_apr=0, alert_min_profit=0)
+    sent = []
+    assert dispatch(db, [opp], c, NOW, send=sent.append) == [opp]
+    assert dispatch(db, [opp], c, NOW + timedelta(hours=1), send=sent.append) == []
+    assert len(sent) == 1
+
+
+def test_paper_open_monitor_touch_and_resolution(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    opp = _opp()
+    paper = PaperExecutor(db, capital=1000)
+    pid = paper.open(opp, NOW)
+    assert paper.open(opp, NOW) is None                  # one open position per opportunity
+    plan = json.loads(storage.open_positions(db)[0]["plan"])
+    assert plan["capital"] == pytest.approx(1000)
+    assert plan["n"] / plan["q"] == pytest.approx(opp.n_contracts / opp.option_qty)
+
+    class R:  # minimal scan result
+        contracts, options, spots = [], [], {"BTC": 54000.0}
+
+    # contract no longer listed -> status: YES won (touched); option not quoted -> intrinsic at spot
+    v = FakeVenues([], [], {}, {}, {opp.contract.market_id: {"closed": True, "yes_won": True,
+                                                             "yes_bid": None}})
+    ev = paper.monitor(R, v, NOW + timedelta(days=1))
+    assert ev and "ТОРКНУЛОСЬ" in ev[0]
+    row = storage.all_positions(db)[0]
+    assert row["id"] == pid and row["status"] == "touched"
+    q = plan["q"]
+    assert row["pnl"] == pytest.approx(q * 11000 - fees.option_fee(11000, 54000, q, 0.0003, 0.125) - 1000)
+
+
+def test_paper_not_touched_pays_n(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    opp = _opp()
+    paper = PaperExecutor(db, capital=1000)
+    paper.open(opp, NOW)
+    plan = json.loads(storage.open_positions(db)[0]["plan"])
+
+    class R:
+        contracts, options, spots = [], [], {"BTC": 61000.0}
+
+    v = FakeVenues([], [], {}, {}, {opp.contract.market_id: {"closed": True, "yes_won": False,
+                                                             "yes_bid": None}})
+    paper.monitor(R, v, NOW + timedelta(days=40))
+    row = storage.all_positions(db)[0]
+    assert row["status"] == "not_touched"
+    assert row["pnl"] == pytest.approx(plan["n"] - 1000)
+
+
+def test_plan_of_scales_legs():
+    opp = _opp()
+    p = plan_of(opp, opp.capital / 2)
+    assert p["scale"] == pytest.approx(0.5)
+    assert p["legs"][0]["qty"] == pytest.approx(opp.n_contracts / 2)
+
+
+def test_save_run_and_render(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    c, o = contract(), option()
+    v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [])}, {o.key: [Level(900.0, 50)]})
+    res = scan(cfg(), v, NOW)
+    storage.save_run(db, res)
+    html = render(db)
+    assert "Зворотний хедж" in html and "BTC-65000-P" in html and "вручну" in html
+    storage.prune(db)
+    assert storage.last_run(db) is not None
+
+
+def test_repo_config_loads():
+    c = load(Path(__file__).parents[1] / "config" / "arb.yaml")
+    assert {"BTC", "ETH", "SOL"} <= set(c.coins)
+    assert c.filters.max_uncovered_days == 3

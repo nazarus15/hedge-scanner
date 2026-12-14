@@ -1,0 +1,136 @@
+"""SQLite store (data/arb.db): scan runs, found opportunities, sent alerts and paper positions."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+DEFAULT_DB = "data/arb.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL, stats TEXT, health TEXT, spots TEXT
+);
+CREATE TABLE IF NOT EXISTS opportunities (
+  run_id INTEGER NOT NULL, key TEXT NOT NULL, strategy TEXT, coin TEXT, apr REAL, min_profit REAL,
+  capital REAL, passed INTEGER, data TEXT, PRIMARY KEY (run_id, key)
+);
+CREATE INDEX IF NOT EXISTS opp_key ON opportunities(key);
+CREATE TABLE IF NOT EXISTS alerts (key TEXT PRIMARY KEY, ts TEXT NOT NULL, apr REAL);
+CREATE TABLE IF NOT EXISTS paper_positions (
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL, opened TEXT NOT NULL, status TEXT NOT NULL,
+  plan TEXT NOT NULL, closed TEXT, pnl REAL, mtm REAL, events TEXT DEFAULT '[]'
+);
+"""
+
+
+def iso(dt: datetime) -> str:
+    return dt.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(str(path))
+    db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
+    return db
+
+
+def _default(o):
+    if isinstance(o, datetime):
+        return iso(o)
+    raise TypeError(type(o))
+
+
+def dumps(x) -> str:
+    return json.dumps(x, default=_default, ensure_ascii=False)
+
+
+def save_run(db: sqlite3.Connection, res) -> int:
+    cur = db.execute("INSERT INTO runs(ts, stats, health, spots) VALUES (?,?,?,?)",
+                     (iso(res.started), dumps(res.stats), dumps(res.health), dumps(res.spots)))
+    run_id = cur.lastrowid
+    rows = [(o, 1) for o in res.opportunities + res.cross] + [(o, 0) for o in res.rejected]
+    for o, passed in rows:
+        db.execute("INSERT OR REPLACE INTO opportunities VALUES (?,?,?,?,?,?,?,?,?)",
+                   (run_id, o.key, o.strategy, o.coin, o.apr, o.min_profit, o.capital, passed,
+                    dumps(o.to_dict())))
+    db.commit()
+    return run_id
+
+
+def prune(db: sqlite3.Connection, keep_days: float = 30.0) -> None:
+    """Keep the DB small enough for the `data` branch: drop rejected rows and runs older than keep_days."""
+    cutoff = iso(datetime.now(UTC) - timedelta(days=keep_days))
+    old = [r[0] for r in db.execute("SELECT id FROM runs WHERE ts < ?", (cutoff,))]
+    for rid in old:
+        db.execute("DELETE FROM opportunities WHERE run_id = ?", (rid,))
+        db.execute("DELETE FROM runs WHERE id = ?", (rid,))
+    last = db.execute("SELECT MAX(id) FROM runs").fetchone()[0] or 0
+    db.execute("DELETE FROM opportunities WHERE passed = 0 AND run_id < ?", (last,))
+    db.commit()
+
+
+def alerted_recently(db: sqlite3.Connection, key: str, hours: float, now: datetime) -> bool:
+    r = db.execute("SELECT ts FROM alerts WHERE key = ?", (key,)).fetchone()
+    return bool(r) and datetime.fromisoformat(r["ts"]) > now - timedelta(hours=hours)
+
+
+def mark_alerted(db: sqlite3.Connection, key: str, apr: float, now: datetime) -> None:
+    db.execute("INSERT OR REPLACE INTO alerts VALUES (?,?,?)", (key, iso(now), apr))
+    db.commit()
+
+
+def last_run(db: sqlite3.Connection) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def run_opportunities(db: sqlite3.Connection, run_id: int) -> list[dict]:
+    rows = db.execute("SELECT data, passed FROM opportunities WHERE run_id = ? ORDER BY apr DESC", (run_id,))
+    return [dict(json.loads(r["data"]), passed=bool(r["passed"])) for r in rows]
+
+
+def history(db: sqlite3.Connection, days: float = 7.0) -> list[sqlite3.Row]:
+    """Per-run counts for the trend table."""
+    cutoff = iso(datetime.now(UTC) - timedelta(days=days))
+    return db.execute(
+        "SELECT r.ts, r.stats, SUM(o.passed) AS n, MAX(CASE WHEN o.passed=1 THEN o.apr END) AS best "
+        "FROM runs r LEFT JOIN opportunities o ON o.run_id = r.id WHERE r.ts >= ? "
+        "GROUP BY r.id ORDER BY r.id DESC LIMIT 200", (cutoff,)).fetchall()
+
+
+# ---------- paper positions ----------
+
+def open_positions(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    return db.execute("SELECT * FROM paper_positions WHERE status = 'open' ORDER BY id").fetchall()
+
+
+def all_positions(db: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]:
+    return db.execute("SELECT * FROM paper_positions ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+
+
+def has_position(db: sqlite3.Connection, key: str) -> bool:
+    return db.execute("SELECT 1 FROM paper_positions WHERE key = ? AND status = 'open'", (key,)).fetchone() \
+        is not None
+
+
+def insert_position(db: sqlite3.Connection, key: str, plan: dict, now: datetime) -> int:
+    cur = db.execute("INSERT INTO paper_positions(key, opened, status, plan) VALUES (?,?,?,?)",
+                     (key, iso(now), "open", dumps(plan)))
+    db.commit()
+    return cur.lastrowid
+
+
+def update_position(db: sqlite3.Connection, pid: int, *, status: str | None = None, pnl: float | None = None,
+                    mtm: float | None = None, event: str | None = None, now: datetime | None = None) -> None:
+    row = db.execute("SELECT * FROM paper_positions WHERE id = ?", (pid,)).fetchone()
+    events = json.loads(row["events"] or "[]")
+    if event:
+        events.append({"ts": iso(now or datetime.now(UTC)), "event": event})
+    db.execute("UPDATE paper_positions SET status = ?, pnl = ?, mtm = ?, events = ?, closed = ? WHERE id = ?",
+               (status or row["status"], pnl if pnl is not None else row["pnl"],
+                mtm if mtm is not None else row["mtm"], dumps(events),
+                iso(now or datetime.now(UTC)) if status and status != "open" else row["closed"], pid))
+    db.commit()

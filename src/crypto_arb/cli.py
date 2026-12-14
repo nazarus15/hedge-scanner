@@ -1,0 +1,116 @@
+"""python -m crypto_arb {scan,export,calc} — read-only scanner; places no orders.
+
+  scan    collect all venues, price opportunities, store in data/arb.db, alert, paper-trade, monitor
+  export  write the static page (site/arb/index.html)
+  calc    price one hand-entered hedge (control numbers, manual checks)
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from datetime import UTC, datetime
+
+from . import storage
+from .config import DEFAULT_CONFIG, Filters, load
+
+
+def cmd_scan(a) -> int:
+    from .alerts import dispatch, send_events
+    from .engine import scan
+    from .execution import PaperExecutor
+    from .venues import LiveVenues
+
+    cfg = load(a.config)
+    db = storage.connect(a.db)
+    venues = LiveVenues(cfg)
+    now = datetime.now(UTC)
+    res = scan(cfg, venues, now)
+    storage.save_run(db, res)
+    print(f"contracts {res.stats.get('contracts')} options {res.stats.get('options')} "
+          f"hedges {len(res.opportunities)} cross {len(res.cross)} near {len(res.rejected)} "
+          f"api calls {venues.http.calls}")
+    for v, h in res.health.items():
+        if not h["ok"]:
+            print(f"::warning::{v}: {h['error'][:150]}")
+    for o in res.opportunities[:10] + res.cross[:5]:
+        print(f"  {o.strategy} {o.coin} {o.contract.title[:60]} cap ${o.capital:,.0f} "
+              f"min ${o.min_profit:,.2f} APR {o.apr:.0%}")
+    send = None if a.notify else print
+    kw = {"send": send} if send else {}
+    alerted = dispatch(db, res.opportunities + res.cross, cfg, now, **kw)
+    paper = PaperExecutor(db, cfg.paper_capital)
+    if cfg.paper_auto_open:
+        for o in alerted:
+            paper.open(o, now)
+    events = paper.monitor(res, venues, now)
+    send_events(events, **kw)
+    storage.prune(db)
+    return 0
+
+
+def cmd_export(a) -> int:
+    from .export import export
+
+    print(export(storage.connect(a.db), a.out))
+    return 0
+
+
+def cmd_calc(a) -> int:
+    from .fees import option_fee
+    from .pricing import branches, cover, recovery_level
+
+    cov = cover(a.type, a.strike, a.level)
+    if cov <= 0:
+        print("option is on the wrong side of the barrier (put needs K > H, call K < H)")
+        return 2
+    q = a.qty if a.qty else a.n / cov
+    cost_bet, cost_opt = a.n * a.no, q * a.premium
+    fee_opt = a.opt_fee if a.opt_fee is not None else option_fee(a.premium, a.level, q, 0.0003, 0.125)
+    sell = option_fee(cov, a.level, q, 0.0003, 0.125) if a.sell_fee is None else a.sell_fee
+    A, B = branches(a.n, cost_bet, a.bet_fee, q, cost_opt, fee_opt, cov, sell, a.haircut)
+    cap = cost_bet + a.bet_fee + cost_opt + fee_opt
+    print(f"cover {cov:,.2f}  Q* {a.n / cov:.4f}  Q {q:.4f}  capital ${cap:,.2f}")
+    print(f"A (not touched) ${A:,.2f}   B (touched) ${B:,.2f}   min ${min(A, B):,.2f}")
+    print(f"H* {recovery_level(a.type, a.strike, q, cap):,.2f}")
+    y = 1 - a.no - a.bet_fee / a.n
+    print(f"hedge exists iff option cost per $1 cover < YES-equivalent: "
+          f"{(cost_opt + fee_opt) / q / cov:.4f} < {y:.4f}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    p = argparse.ArgumentParser(prog="crypto_arb", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("scan")
+    s.add_argument("--config", default=DEFAULT_CONFIG)
+    s.add_argument("--db", default=storage.DEFAULT_DB)
+    s.add_argument("--notify", action="store_true", help="send Telegram (else print alerts)")
+    s.set_defaults(fn=cmd_scan)
+    e = sub.add_parser("export")
+    e.add_argument("--db", default=storage.DEFAULT_DB)
+    e.add_argument("--out", default="site/arb/index.html")
+    e.set_defaults(fn=cmd_export)
+    c = sub.add_parser("calc", help="e.g. --n 10145 --no 0.87 --bet-fee 80 --type put --strike 65000 "
+                                    "--level 55000 --premium 900 --opt-fee 25 --sell-fee 0 --haircut 0")
+    c.add_argument("--n", type=float, required=True, help="NO contracts (= payout $)")
+    c.add_argument("--no", type=float, required=True, help="NO price")
+    c.add_argument("--bet-fee", type=float, default=0.0, help="total bet fee $")
+    c.add_argument("--type", choices=["put", "call"], required=True)
+    c.add_argument("--strike", type=float, required=True)
+    c.add_argument("--level", type=float, required=True, help="barrier H")
+    c.add_argument("--premium", type=float, required=True, help="option price $ per coin")
+    c.add_argument("--qty", type=float, help="option coins (default Q* = N / cover)")
+    c.add_argument("--opt-fee", type=float, help="total option buy fee $")
+    c.add_argument("--sell-fee", type=float, help="option sell fee $ at the touch")
+    c.add_argument("--haircut", type=float, default=Filters.touch_exit_haircut)
+    c.set_defaults(fn=cmd_calc)
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

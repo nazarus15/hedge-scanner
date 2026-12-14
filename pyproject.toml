@@ -22,6 +22,7 @@ sheets = ["gspread>=6"]
 
 [project.scripts]
 hedge-scanner = "hedge_scanner.cli:main"
+crypto-arb = "crypto_arb.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -40,3 +41,10 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "PL"]
 ignore = ["PLR0913", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+# pricing/engine functions mirror the formulas' many inputs; CLI imports lazily to start fast
+"src/crypto_arb/**" = ["PLR0917", "PLR0911", "PLR0915", "PLC0415"]
+"tests/test_crypto_arb.py" = ["PLR0917"]
+"scripts/capture_arb_fixtures.py" = ["E501", "E741"]
+"src/crypto_arb/export.py" = ["E501"]  # HTML template lines

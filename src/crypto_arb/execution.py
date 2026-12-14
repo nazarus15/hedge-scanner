@@ -1,0 +1,147 @@
+"""Execution layer. Today only the paper executor exists: it records what a bot WOULD do and tracks it.
+
+The `Executor` protocol is the seam for a future live bot (spec §6): open(plan) / close(position, reason).
+A live implementation is deliberately absent — per CLAUDE.md the tool places no orders and stores no
+trading keys until the owner decides otherwise (Phase 4).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Protocol
+
+from . import storage
+from .fees import option_fee
+from .models import TOUCH_DOWN, Opportunity
+
+TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
+NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
+
+
+def plan_of(o: Opportunity, capital_cap: float) -> dict:
+    """A serializable trade plan scaled to `capital_cap` (lots are not re-rounded: paper only)."""
+    s = min(1.0, capital_cap / o.capital) if o.capital > 0 else 0.0
+    c = o.contract
+    p = {
+        "strategy": o.strategy, "coin": o.coin, "scale": s,
+        "contract": {"venue": c.venue, "market_id": c.market_id, "key": c.key, "kind": c.kind,
+                     "level": c.level, "window_end": storage.iso(c.window_end),
+                     "title": c.title, "url": c.url},
+        "n": o.n_contracts * s, "q": o.option_qty * s, "capital": o.capital * s,
+        "profit_not_touched": o.profit_not_touched * s, "profit_touched": o.profit_touched * s,
+        "apr": o.apr, "recovery_level": o.recovery_level,
+        "legs": [dict(leg.__dict__, qty=leg.qty * s, est_cost_usd=leg.est_cost_usd * s,
+                      est_fee_usd=leg.est_fee_usd * s) for leg in o.legs],
+        "exits": [e.__dict__ for e in o.exits],
+    }
+    if o.option:
+        p["option"] = {"venue": o.option.venue, "instrument": o.option.instrument, "key": o.option.key,
+                       "opt_type": o.option.opt_type, "strike": o.option.strike,
+                       "expiry": storage.iso(o.option.expiry), "fee_rate": o.option.fee_rate,
+                       "fee_cap": o.option.fee_cap}
+    if o.other_contract:
+        oc = o.other_contract
+        p["other"] = {"venue": oc.venue, "market_id": oc.market_id, "key": oc.key, "title": oc.title,
+                      "url": oc.url}
+    return p
+
+
+class Executor(Protocol):
+    def open(self, o: Opportunity) -> int | None: ...
+    def monitor(self, res, venues) -> list[str]: ...
+
+
+@dataclass
+class PaperExecutor:
+    db: object
+    capital: float = 1000.0
+
+    def open(self, o: Opportunity, now: datetime | None = None) -> int | None:
+        if storage.has_position(self.db, o.key):
+            return None
+        return storage.insert_position(self.db, o.key, plan_of(o, self.capital), now or datetime.now(UTC))
+
+    def monitor(self, res, venues, now: datetime | None = None) -> list[str]:
+        """Update every open paper position from this scan's data; returns human events for alerts."""
+        now = now or datetime.now(UTC)
+        contracts = {c.key: c for c in res.contracts}
+        options = {o.key: o for o in res.options}
+        events = []
+        for row in storage.open_positions(self.db):
+            p = json.loads(row["plan"])
+            try:
+                ev = self._step(row, p, contracts, options, res.spots.get(p["coin"]), venues, now)
+            except Exception as e:  # noqa: BLE001 - one position must not stop the monitor
+                ev = None
+                storage.update_position(self.db, row["id"], event=f"monitor error: {e}"[:200], now=now)
+            if ev:
+                events.append(ev)
+        return events
+
+    def _state(self, cp: dict, contracts: dict, venues) -> dict:
+        c = contracts.get(cp["key"])
+        if c:
+            return {"closed": False, "yes_won": None, "yes_bid": c.yes_bid, "yes_ask": c.yes_ask}
+        st = venues.status(cp["venue"], cp["market_id"])
+        st.setdefault("yes_ask", None)
+        return st
+
+    def _step(self, row, p: dict, contracts: dict, options: dict, spot, venues, now: datetime) -> str | None:
+        pid, n, q, cap = row["id"], p["n"], p["q"], p["capital"]
+        title = f"#{pid} {p['coin']} {p['contract']['title']}"
+        st = self._state(p["contract"], contracts, venues)
+
+        if p["strategy"] == "cross_venue":
+            if not st["closed"] or st["yes_won"] is None:
+                oc = contracts.get(p["other"]["key"])
+                if not st["closed"] and oc and st.get("yes_bid") is not None and oc.no_bid is not None:
+                    mtm = n * st["yes_bid"] + n * oc.no_bid - cap
+                    storage.update_position(self.db, pid, mtm=mtm, now=now)
+                return None
+            other = venues.status(p["other"]["venue"], p["other"]["market_id"])
+            if not other["closed"] or other["yes_won"] is None:
+                return None
+            pnl = n * float(st["yes_won"]) + n * float(not other["yes_won"]) - cap
+            storage.update_position(self.db, pid, status="closed", pnl=pnl, event="resolved", now=now)
+            return f"📄 paper {title}: розрахунок, P&L ${pnl:+.2f}"
+
+        opt = p["option"]
+        oq = options.get(opt["key"])
+        bid = oq.bid if oq and oq.bid else 0.0
+        expired = datetime.fromisoformat(opt["expiry"]) <= now
+        touched = st["yes_won"] is True or (not st["closed"] and (st["yes_bid"] or 0) >= TOUCHED_YES_BID)
+        if touched:
+            value = q * bid
+            if not bid and spot and not expired:   # no quote: intrinsic at the current spot
+                k = opt["strike"]
+                value = q * max(k - spot, 0.0) if opt["opt_type"] == "put" else q * max(spot - k, 0.0)
+            fee = option_fee(value / q if q else 0.0, spot or p["contract"]["level"], q,
+                             opt["fee_rate"], opt["fee_cap"])
+            pnl = value - fee - cap
+            storage.update_position(self.db, pid, status="touched", pnl=pnl,
+                                    event=f"touched: option sold at {bid:.2f}", now=now)
+            return (f"📄 paper {title}: ТОРКНУЛОСЬ — опціон продано, P&L ${pnl:+.2f} "
+                    f"(план B ${p['profit_touched']:+.2f})")
+        if st["closed"] and st["yes_won"] is False:
+            pnl = n + (q * bid if not expired else 0.0) - cap
+            storage.update_position(self.db, pid, status="not_touched", pnl=pnl, event="resolved NO", now=now)
+            return f"📄 paper {title}: не торкнулось, NO = $1, P&L ${pnl:+.2f}"
+
+        no_bid = 1.0 - st["yes_ask"] if st.get("yes_ask") else 1.0 - (st.get("yes_bid") or 0.0) - 0.01
+        mtm = n * no_bid + q * bid - cap
+        storage.update_position(self.db, pid, mtm=mtm, now=now)
+        lvl = p["contract"]["level"]
+        seen = {e["event"] for e in json.loads(row["events"] or "[]")}
+        if expired and "uncovered" not in seen:
+            storage.update_position(self.db, pid, event="uncovered", now=now)
+            return f"⚠️ paper {title}: опціон сплив, ставка ще відкрита — вікно без покриття"
+        if spot:
+            dist = (spot - lvl) / lvl if p["contract"]["kind"] == TOUCH_DOWN else (lvl - spot) / lvl
+            if dist < NEAR_BARRIER and "near" not in seen:
+                storage.update_position(self.db, pid, event="near", now=now)
+                return (f"⚠️ paper {title}: ціна {spot:g} за {dist:.1%} від бар'єра {lvl:g} — "
+                        f"готуйся продати опціон (H* = {p['recovery_level']:.6g})")
+        return None
+
