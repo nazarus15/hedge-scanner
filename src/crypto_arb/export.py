@@ -273,6 +273,23 @@ def _cross_rows(opps: list[dict]) -> str:
     return f"<div class=box><table>{head}{''.join(rows)}</table></div>" if rows else "<p class=muted>Немає.</p>"
 
 
+def _paper_stats(db) -> str:
+    """How the limit orders of paper positions ended: both filled / legged at market / cancelled."""
+    rows = storage.all_positions(db, 1000)
+    if not rows:
+        return ""
+    ev = [" ".join(e["event"] for e in json.loads(r["events"] or "[]")) for r in rows]
+    limits = [e for r, e in zip(rows, ev, strict=True) if json.loads(r["plan"]).get("execution") == "maker"]
+    filled = sum("limits filled" in e for e in limits)
+    legged = sum("legging" in e for e in limits)
+    cancelled = sum("cancelled" in e for e in limits)
+    pending = sum(r["status"] == "pending" for r in rows)
+    done = filled + legged + cancelled
+    share = f" — обидві ноги лімітом у {filled / done:.0%} завершених" if done else ""
+    return (f"<p class=muted>Лімітні paper-ордери: {len(limits)}; обидва ліміти виконались {filled}, "
+            f"друга нога докуплена маркетом {legged}, скасовано {cancelled}, ще чекають {pending}{share}.</p>")
+
+
 def _paper_rows(db) -> str:
     rows = []
     for r in storage.all_positions(db, 100):
@@ -327,7 +344,7 @@ def render(db) -> str:
 <p class=muted>{life}</p>
 <h2>🛡 Зворотний хедж: NO на торкання + опціон ({len(hedges)})</h2>{_hedge_rows(hedges)}
 <h2>🔀 Крос-майданчик Polymarket ↔ Kalshi ({len(cross)})</h2>{_cross_rows(cross)}
-<h2>📄 Paper-позиції (симуляція, без реальних ордерів)</h2>{_paper_rows(db)}
+<h2>📄 Paper-позиції (симуляція, без реальних ордерів)</h2>{_paper_stats(db)}{_paper_rows(db)}
 <h2>Близькі до порогу (не пройшли фільтри)</h2>{_hedge_rows(near[:15])}
 <h2>Історія сканувань (3 дні)</h2><div class=box><table><tr><th>Час</th><th>Знайдено</th>
 <th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>"""

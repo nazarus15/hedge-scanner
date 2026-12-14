@@ -703,3 +703,12 @@ def test_touch_exit_uses_time_value_when_the_option_outlives_the_bet():
     flat, _ = price_pair(c, long_put, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0,
                          Filters(exit_iv_factor=0), NOW)
     assert opp.profit_touched > flat.profit_touched and opp.profit_not_touched == flat.profit_not_touched
+
+
+def test_paper_limit_stats_on_page(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    c, o = contract(), option()
+    mk, _ = price_pair(c, o, [Level(0.87, 2000)], [Level(900.0, 50)], 60000.0, F0, NOW, "maker")
+    PaperExecutor(db).open(mk, NOW)
+    html = render(db)
+    assert "Лімітні paper-ордери: 1" in html and "ще чекають 1" in html
