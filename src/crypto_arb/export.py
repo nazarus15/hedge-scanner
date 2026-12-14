@@ -50,6 +50,7 @@ h2 .n{background:var(--panel2);border:1px solid var(--line);border-radius:5px;pa
 color:var(--fg)}h2 small{font-weight:400}
 .tbl{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
 table{border-collapse:collapse;width:100%}
+th[onclick]{cursor:pointer}th[onclick]:hover{color:var(--fg)}
 th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.05em;text-align:right;
 padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--panel)}
 td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;vertical-align:top}
@@ -94,6 +95,10 @@ function tg(r,e){if(e&&e.target.closest('a,button'))return;const d=r.nextElement
 r.classList.toggle('open')}
 function cp(b){const r=b.closest('tr.det').previousElementSibling;const t=r.dataset.plan+'\\n'+location.href.split('#')[0]
 +'#'+r.id;navigator.clipboard.writeText(t).then(()=>{b.textContent='Скопійовано';setTimeout(()=>b.textContent='Копіювати план',1500)})}
+function num(t){const m=t.replace(/[−–]/g,'-').replace(/[,$%\\s]/g,'').match(/-?\\d+(\\.\\d+)?/);return m?parseFloat(m[0]):-1e18}
+function srt(th){const tb=th.closest('table').tBodies[0]||th.closest('table'),i=[...th.parentNode.children].indexOf(th);
+const d=th.dataset.d=th.dataset.d==='1'?'-1':'1';const ps=[...tb.querySelectorAll('tr.row')].map(r=>[r,r.nextElementSibling]);
+ps.sort((a,b)=>(num(a[0].children[i].textContent)-num(b[0].children[i].textContent))*-d);ps.forEach(([r,x])=>{tb.appendChild(r);tb.appendChild(x)})}
 function flt(b){document.querySelectorAll('.bar button').forEach(x=>x.classList.toggle('on',x===b));
 const c=b.dataset.c;document.querySelectorAll('tr.row[data-c]').forEach(r=>{const h=c&&r.dataset.c!==c;
 r.hidden=h;if(h){r.nextElementSibling.hidden=true;r.classList.remove('open')}})}
@@ -333,9 +338,17 @@ def _arrow(c: dict) -> str:
     return "↓" if c["kind"] == "touch_down" else "↑"
 
 
+def suspicious(o: dict) -> bool:
+    """Guaranteed > 25 % of the capital in under 30 days is almost always bad data, not a gift."""
+    return o["capital"] > 0 and o["days"] < 30 and o["min_profit"] / o["capital"] > 0.25
+
+
 def _deal(o: dict, extra: str = "") -> str:
     """First cell: coin + level, venue/date line, age badge."""
     c = o["contract"]
+    if suspicious(o):
+        extra += (" <span class='tag risk' title='прибуток підозріло великий відносно капіталу: перевір стакан"
+                  " і чи рівень уже не торкнули'>перевір</span>")
     return (f"<td class=l><div class=deal>{escape(o['coin'])} {_arrow(c)}{c['level']:,.6g}{extra}</div>"
             f"<div class=sub>{_date(c['window_end'])}{_alive(o)}</div></td>")
 
@@ -353,10 +366,20 @@ def _trow(o: dict, cells: str, steps: list[str], detail: str, ncols: int) -> str
             f"<button class=cp onclick='cp(this)'>Копіювати план</button>{detail}</td></tr>")
 
 
+TIPS = {
+    "NO": "ціна NO за контракт (виплата $1)", "Капітал": "усе, що треба заплатити, з комісіями",
+    "Не торкн.": "прибуток, якщо рівень не торкнуть до дедлайну", "Торкн.": "прибуток, якщо торкнуть і опціон продано",
+    "Гарантовано": "гірша гілка мінус очікувана втрата днів без покриття", "APR": "річна дохідність (для <2 дн — не рахується)",
+    "Строк": "до дедлайну ставки", "H*": "до якого рівня після торкання опціон ще продається без збитку",
+    "К-сть": "контрактів на кожній нозі", "YES": "де і почім купити YES", "Розрахунок": "момент розрахунку обох ніг",
+}
+
+
 def _table(head: list[str], rows: list[str], empty: str) -> str:
     if not rows:
         return f"<div class=tbl><div class=empty>{empty}</div></div>"
-    ths = "".join(f"<th{' class=l' if i == 0 else ''}>{h}</th>" for i, h in enumerate(head))
+    ths = "".join(f"<th{' class=l' if i == 0 else ''} onclick='srt(this)' title='{escape(TIPS.get(h, ''), quote=True)}'>"
+                  f"{h}</th>" for i, h in enumerate(head))
     return f"<div class=tbl><table><tr>{ths}<th></th></tr>{''.join(rows)}</table></div>"
 
 

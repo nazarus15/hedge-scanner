@@ -29,7 +29,7 @@ from crypto_arb.engine import (
     vol_gap,
 )
 from crypto_arb.execution import PaperExecutor, plan_of
-from crypto_arb.export import _book, render
+from crypto_arb.export import _book, render, suspicious
 from crypto_arb.models import (
     SRC_BINANCE_1M,
     SRC_CF_TRIMMED,
@@ -767,3 +767,9 @@ def test_contract_already_touched_is_skipped():
     f = Filters()
     assert contract_ok(contract(yes_bid=0.999, yes_ask=1.0), 60000.0, f, NOW) is not None
     assert contract_ok(contract(yes_bid=0.5, yes_ask=0.51), 60000.0, f, NOW) is None
+
+
+def test_suspicious_deal_flag():
+    assert suspicious({"capital": 89.0, "days": 0.25, "min_profit": 139.97})      # SOL 55, 14.12
+    assert not suspicious({"capital": 822.0, "days": 17.3, "min_profit": 7.49})
+    assert not suspicious({"capital": 100.0, "days": 200, "min_profit": 40.0})    # long deals may earn more
