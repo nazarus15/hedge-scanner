@@ -7,6 +7,8 @@ counted from the strike's open_time; short wicks on one exchange do not count. N
 
 from __future__ import annotations
 
+import re
+
 from ..http import Http
 from ..models import SRC_CF_TRIMMED, TOUCH_DOWN, TOUCH_UP, Contract, Level
 from . import fnum, iso
@@ -22,7 +24,27 @@ def family_of(series: str) -> str:
     for suffix, fam in FAMILY.items():
         if series.endswith(suffix):
             return fam
-    return ""
+    return "dated"
+
+
+# one-touch wording in the rules; price-at-a-moment markets (KXBTCD "... at 5 PM") have none of these
+TOUCH_WORDS = ("starting", "after issuance", "is ever above", "is ever below")
+
+
+def one_touch_rules(text: str) -> bool:
+    t = (text or "").lower()
+    return any(w in t for w in TOUCH_WORDS)
+
+
+def series_candidates(series: list[dict], coin: str) -> list[str]:
+    """Crypto series of a coin whose ticker looks like a barrier series (MAX/MIN/PRICE/HIT/ABOVE...BY);
+    markets are kept only if their rules read as one-touch (`discover(..., check_rules=True)`)."""
+    pat = re.compile(rf"^KX{coin}(MAX|MIN|PRICE|HIT|ABOVE)[A-Z0-9]*$")
+    return sorted({s["ticker"] for s in series if pat.match(s.get("ticker", ""))})
+
+
+def list_series(http: Http) -> list[dict]:
+    return http.get(f"{API}/series", params={"category": "Crypto"}).get("series") or []
 
 
 def parse_market(m: dict, coin: str, series: str) -> Contract | None:
@@ -47,11 +69,14 @@ def parse_market(m: dict, coin: str, series: str) -> Contract | None:
     )
 
 
-def discover(http: Http, coin: str, series_list: list[str]) -> list[Contract]:
+def discover(http: Http, coin: str, series_list: list[str], extra: list[str] = ()) -> list[Contract]:
+    """Configured series, plus auto-found ones (`extra`) whose markets must read as one-touch."""
     out = []
-    for s in series_list:
+    for s in [*series_list, *[x for x in extra if x not in series_list]]:
         d = http.get(f"{API}/markets", params={"series_ticker": s, "status": "open", "limit": 200})
         for m in d.get("markets") or []:
+            if s not in series_list and not one_touch_rules(m.get("rules_primary", "")):
+                continue
             c = parse_market(m, coin, s)
             if c:
                 out.append(c)

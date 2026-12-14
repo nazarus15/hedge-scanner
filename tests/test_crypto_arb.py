@@ -674,3 +674,14 @@ def test_deal_lifetime_carried_across_scans(tmp_path):
     lt = storage.lifetimes(db, 3)
     assert lt["n"] == 1 and lt["median_min"] == 10.0 and lt["single_share"] == 0
     assert "тримається" in render(db)
+
+
+def test_kalshi_series_autodiscovery_keeps_only_one_touch():
+    series = [{"ticker": t} for t in ["KXBTCMAXMON", "KXBTCHIT95K", "KXBTCD", "KXBTCY", "KXETHABOVEBY",
+                                      "KXBTCPRICE", "KXBTCVSETH"]]
+    assert kalshi.series_candidates(series, "BTC") == ["KXBTCHIT95K", "KXBTCMAXMON", "KXBTCPRICE"]
+    assert kalshi.one_touch_rules("If the BRTI is above $95,000 after issuance at Nov 9 and before Jan 1")
+    assert kalshi.one_touch_rules("If the price of BTC ... is ever above $82500.00, then")
+    assert not kalshi.one_touch_rules("If the simple average of the sixty seconds of BRTI before 5 PM EST is "
+                                      "above 56249.99 at 5 PM EST on Dec 15, 2026")
+    assert kalshi.family_of("KXBTCHIT95K") == "dated"

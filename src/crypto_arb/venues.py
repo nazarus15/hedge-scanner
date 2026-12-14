@@ -26,6 +26,7 @@ class LiveVenues:
         self._books: dict[str, tuple[list[Level], list[Level]]] = {}
         self._opt: dict[str, list[Level]] = {}
         self._cache: dict = {}
+        self._kalshi_series: list[dict] | None = None
         self.blocked: set[str] = set()
 
     def _run(self, venue: str, health: dict, fn, *args):
@@ -49,7 +50,14 @@ class LiveVenues:
         if spec.get("pm"):
             out += self._run("polymarket", health, polymarket.discover, self.http, coin, spec["pm"])
         if spec.get("kalshi"):
-            out += self._run("kalshi", health, kalshi.discover, self.http, coin, spec["kalshi"])
+            if self._kalshi_series is None:      # one /series call per scan: new one-touch series appear
+                try:
+                    self._kalshi_series = kalshi.list_series(self.http)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("kalshi series: %s", e)
+                    self._kalshi_series = []
+            extra = kalshi.series_candidates(self._kalshi_series, coin)
+            out += self._run("kalshi", health, kalshi.discover, self.http, coin, spec["kalshi"], extra)
         return out
 
     def options(self, coin: str, spec: dict, health: dict) -> list[OptionQuote]:
