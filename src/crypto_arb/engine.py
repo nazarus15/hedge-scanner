@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from . import fees
@@ -135,6 +135,37 @@ def maker_edge(c: Contract, o: OptionQuote, f: Filters | None = None) -> float |
     return 1.0 - ln - bet_maker_fee_rate(c)(ln) - (lo + opt_fee_rate(o, True)(lo)) / cov
 
 
+# ---------- quotes from the books (the listing APIs lag) ----------
+
+def sync_contract(c: Contract, no_asks: list[Level], yes_asks: list[Level]) -> Contract:
+    """Top of book from the fetched order book: Gamma / listing quotes can be a minute old (14.12: 11 % of
+    Polymarket contracts differed by a tick or more), and limit prices are set one tick over the bid."""
+    yes_bid = round(1.0 - no_asks[0].price, 6) if no_asks else None
+    yes_ask = yes_asks[0].price if yes_asks else None
+    if yes_bid == c.yes_bid and yes_ask == c.yes_ask:
+        return c
+    return replace(c, yes_bid=yes_bid, yes_ask=yes_ask)
+
+
+def sync_option(o: OptionQuote, asks: list[Level]) -> OptionQuote:
+    """Best ask and its size from the option's book; a bid at or above it (stale ticker) is dropped."""
+    if not asks or (asks[0].price == o.ask and asks[0].size == o.ask_size):
+        return o
+    ask = asks[0].price
+    return replace(o, ask=ask, ask_size=asks[0].size, bid=o.bid if o.bid and o.bid < ask else None)
+
+
+def option_sane(o: OptionQuote) -> bool:
+    """Reject broken quotes: crossed book, ask under intrinsic value (stale), absurd IV."""
+    if o.bid and o.ask and o.bid > o.ask + 1e-12:
+        return False
+    if o.index and o.ask:
+        intrinsic = max(o.strike - o.index, 0.0) if o.opt_type == "put" else max(o.index - o.strike, 0.0)
+        if o.ask < intrinsic * 0.98:
+            return False
+    return not (o.mark_iv and not 0.05 <= o.mark_iv <= 5.0)
+
+
 # ---------- candidate selection ----------
 
 def contract_ok(c: Contract, spot: float | None, f: Filters, now: datetime) -> str | None:
@@ -160,7 +191,7 @@ def max_gap_days(c: Contract, f: Filters, now: datetime | None = None) -> float:
 
 def option_matches(c: Contract, o: OptionQuote, f: Filters, now: datetime | None = None) -> bool:
     """Right type and side of the barrier, strike not absurdly far, expiry covers (almost) the window."""
-    if o.coin != c.coin or o.ask is None or o.ask <= 0:
+    if o.coin != c.coin or o.ask is None or o.ask <= 0 or not option_sane(o):
         return False
     if c.kind == TOUCH_DOWN:
         if o.opt_type != "put" or not (c.level < o.strike <= c.level * (1.0 + f.max_strike_distance)):
@@ -477,6 +508,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
                 continue
             try:
                 no_book, yes_book = venues.book(c)
+                c = sync_contract(c, no_book, yes_book)
                 # NO bids are the complement of YES asks (the exit side of the bet)
                 no_bids = [[round(1.0 - x.price, 6), x.size] for x in yes_book][:BOOK_LEVELS]
             except Exception as e:  # noqa: BLE001 - a broken book must not stop the scan
@@ -489,6 +521,9 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
                     oa = venues.opt_asks(o)
                 except Exception as e:  # noqa: BLE001
                     log.warning("option book %s: %s", o.key, e)
+                    continue
+                o = sync_option(o, oa)
+                if not option_sane(o):
                     continue
                 books.append((o, oa))
                 opp, _why = price_pair(c, o, no_book, oa, spot, f, now, cfg.execution)

@@ -17,9 +17,12 @@ from crypto_arb.engine import (
     limit_price,
     max_gap_days,
     option_matches,
+    option_sane,
     pick_execution,
     price_pair,
     scan,
+    sync_contract,
+    sync_option,
     top_edge,
 )
 from crypto_arb.execution import PaperExecutor, plan_of
@@ -212,7 +215,7 @@ def contract(venue="polymarket", kind=TOUCH_DOWN, level=55000.0, yes_bid=0.13, y
 def option(strike=65000.0, ask=900.0, bid=850.0, days=31, opt_type="put", venue="deribit"):
     return OptionQuote(venue=venue, coin="BTC", instrument=f"BTC-{strike:g}-{opt_type[0].upper()}",
                        opt_type=opt_type, strike=strike, expiry=NOW + timedelta(days=days), bid=bid, ask=ask,
-                       bid_size=None, ask_size=None, mark_iv=0.6, index=60000.0, min_qty=0.1, qty_step=0.1,
+                       bid_size=None, ask_size=None, mark_iv=0.6, index=70000.0, min_qty=0.1, qty_step=0.1,
                        settlement="inverse", fee_rate=0.0003, fee_cap=0.125)
 
 
@@ -227,7 +230,7 @@ def test_price_pair_matches_hand_calc():
     assert opp.option_qty == pytest.approx(2.0)
     assert opp.n_contracts == pytest.approx(20000)
     fee_bet = fees.polymarket_fee(20000, 0.87, 0.0)         # fee_rate 0 in this contract
-    fee_opt = fees.option_fee(900, 60000, 2.0, 0.0003, 0.125)
+    fee_opt = fees.option_fee(900, 70000, 2.0, 0.0003, 0.125)
     cap = 20000 * 0.87 + fee_bet + 1800 + fee_opt
     assert opp.capital == pytest.approx(cap)
     assert opp.profit_not_touched == pytest.approx(20000 - cap)
@@ -255,7 +258,7 @@ def test_candidates_filter_side_and_expiry():
     expensive = option(ask=2000, bid=1900)            # 2000/10000 = .2 > YES .13 -> no edge
     got = [o for _, o in candidates(c, [good, wrong_side, call, too_early, expensive], Filters())]
     assert got == [good]
-    assert top_edge(c, good) == pytest.approx(0.13 - (900 + min(0.0003 * 60000, 0.125 * 900)) / 10000)
+    assert top_edge(c, good) == pytest.approx(0.13 - (900 + min(0.0003 * 70000, 0.125 * 900)) / 10000)
 
 
 def test_contract_ok_rejects_spot_through_barrier():
@@ -642,3 +645,15 @@ def test_cross_maker_mixes_limit_and_market_legs():
     opp = price_cross(pm, ks, [Level(0.05, 1000)], [Level(0.88, 1000)], c, NOW, "maker")
     assert opp.leg_exec == {"bet": "limit", "opt": "market"}
     assert opp.legs[1].limit_price == 0.88 and opp.legs[0].limit_price == pytest.approx(0.04)
+
+
+def test_quotes_synced_from_books_and_broken_quotes_rejected():
+    c = contract(yes_bid=0.13, yes_ask=0.14)
+    s = sync_contract(c, [Level(0.88, 100)], [Level(0.15, 50)])        # book moved: NO ask .88, YES ask .15
+    assert (s.yes_bid, s.yes_ask, s.no_ask, s.no_bid) == (0.12, 0.15, 0.88, 0.85)
+    assert sync_contract(c, [Level(0.87, 1)], [Level(0.14, 1)]) is c
+    o = sync_option(option(ask=900, bid=850), [Level(840.0, 2)])        # ask fell under the stale bid
+    assert (o.ask, o.ask_size, o.bid) == (840.0, 2, None)
+    assert not option_sane(option(strike=75000, ask=900))       # put 75000 at index 70000: under 5000
+    assert not option_sane(option(ask=800, bid=850))                     # crossed
+    assert option_sane(option())

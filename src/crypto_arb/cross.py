@@ -20,6 +20,7 @@ from .engine import (
     bet_spread_ok,
     limit_price,
     pick_execution,
+    sync_contract,
 )
 from .models import Contract, ExitRule, Leg, Level, Opportunity
 from .pricing import cost_of
@@ -164,8 +165,10 @@ def cross_venue(contracts: list[Contract], venues, cfg: Config, now: datetime) -
             if t is None or t < cfg.cross_min_profit:
                 continue
             try:
-                ya = venues.book(yes_c)[1]
-                na = venues.book(no_c)[0]
+                yb = venues.book(yes_c)
+                nb = venues.book(no_c)
+                ya, na = yb[1], nb[0]
+                yes_c, no_c = sync_contract(yes_c, *yb), sync_contract(no_c, *nb)
             except Exception as e:  # noqa: BLE001
                 log.warning("cross book: %s", e)
                 continue
