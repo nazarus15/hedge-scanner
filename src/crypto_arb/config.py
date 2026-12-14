@@ -17,6 +17,7 @@ class Filters:
     min_capital_usd: float = 50.0
     max_capital_usd: float = 100000.0
     max_uncovered_days: float = 3.0
+    max_uncovered_frac: float = 0.07        # long bets: the gap may also be up to 7 % of the time left
     min_days_left: float = 0.25
     max_option_spread: float = 0.35
     min_barrier_distance: float = 0.005

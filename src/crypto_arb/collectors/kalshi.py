@@ -1,4 +1,5 @@
-"""Kalshi one-touch crypto series (KX<COIN>MINMON / MAXMON / MINY / MAXY / weekly / daily).
+"""Kalshi one-touch crypto series (KX<COIN>MINMON / MAXMON / MINY / MAXY / weekly / daily, and dated:
+KXBTCPRICE "below/above X by <date>" up to ~7 months, KXBTCHITBY "exceed X before <date>" up to a year+).
 
 Rules (spec §2.1): touch = the per-minute trimmed mean of the CF Benchmarks RTI (top/bottom 20 % removed),
 counted from the strike's open_time; short wicks on one exchange do not count. No CF data -> "No".
@@ -13,7 +14,8 @@ from . import fnum, iso
 API = "https://api.elections.kalshi.com/trade-api/v2"
 
 FAMILY = {"MINMON": "monthly", "MAXMON": "monthly", "MINY": "yearly", "MAXY": "yearly",
-          "MINW": "weekly", "MAXW": "weekly", "MAXD": "daily", "MIND": "daily"}
+          "MINW": "weekly", "MAXW": "weekly", "MAXD": "daily", "MIND": "daily",
+          "PRICE": "dated", "HITBY": "dated"}   # one-touch by a date: weeks to a year+ ahead
 
 
 def family_of(series: str) -> str:

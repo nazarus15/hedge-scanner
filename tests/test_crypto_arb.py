@@ -11,7 +11,16 @@ from crypto_arb.alerts import dispatch, format_opportunity, should_alert
 from crypto_arb.collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from crypto_arb.config import Config, Filters, load
 from crypto_arb.cross import pairs, price_cross
-from crypto_arb.engine import candidates, contract_ok, limit_price, price_pair, scan, top_edge
+from crypto_arb.engine import (
+    candidates,
+    contract_ok,
+    limit_price,
+    max_gap_days,
+    option_matches,
+    price_pair,
+    scan,
+    top_edge,
+)
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.export import _book, render
 from crypto_arb.models import (
@@ -564,3 +573,38 @@ def test_maker_rejects_wide_spreads():
     no_bid = option(bid=None)
     _, why = price_pair(contract(), no_bid, [Level(0.87, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
     assert "option spread" in why
+
+
+# ---------- long-dated bets (quarterly / half-year / year+) ----------
+
+def test_polymarket_dated_family_and_level():
+    assert polymarket.family_of("when-will-bitcoin-hit-100k", "bitcoin") == "dated"
+    assert polymarket.family_of("when-will-the-bitcoin-halving-occur", "bitcoin") is None
+    hi = 'any Binance 1 minute candle ... has a final "High" price equal to or greater than'
+    lo = 'any Binance 1 minute candle ... has a final "Low" price equal to or less than'
+    btc = polymarket.parse_dated_level("Will Bitcoin hit $100k by June 30, 2027?", hi)
+    assert btc == (TOUCH_UP, 100000.0)
+    assert polymarket.parse_dated_level("Will XRP hit $2 by March 31, 2027?", hi) == (TOUCH_UP, 2.0)
+    dip = polymarket.parse_dated_level("Will ETH dip to $1,500 by June 30, 2027?", lo)
+    assert dip == (TOUCH_DOWN, 1500.0)
+    ev = {"slug": "when-will-bitcoin-hit-100k", "description": hi, "markets": [{
+        "question": "Will Bitcoin hit $100k by June 30, 2027?", "groupItemTitle": "by June 30, 2027",
+        "clobTokenIds": '["y", "n"]', "outcomes": '["Yes", "No"]', "startDate": "2026-08-20T17:50:40Z",
+        "endDate": "2027-07-01T04:00:00Z", "bestBid": 0.09, "bestAsk": 0.10, "conditionId": "0x1"}]}
+    (c,) = polymarket.parse_event(ev, "BTC", "dated")
+    assert (c.kind, c.level, c.no_token, c.family) == (TOUCH_UP, 100000.0, "n", "dated")
+    assert c.window_end == datetime(2027, 7, 1, 4, tzinfo=UTC)
+
+
+def test_kalshi_dated_series_family():
+    assert kalshi.family_of("KXBTCPRICE") == "dated" and kalshi.family_of("KXBTCHITBY") == "dated"
+
+
+def test_long_bets_allow_quarterly_expiry_a_few_days_early():
+    f = Filters()
+    half_year = contract(days=200)                       # deadline in 200 days
+    early = option(days=200 - 8)                          # quarterly expiry 8 days before it
+    assert max_gap_days(half_year, f, NOW) == pytest.approx(14.0)
+    assert option_matches(half_year, early, f, NOW)
+    month = contract(days=30)
+    assert not option_matches(month, option(days=30 - 8), f, NOW)   # short bet: still 3 days at most

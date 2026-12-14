@@ -128,7 +128,14 @@ def contract_ok(c: Contract, spot: float | None, f: Filters, now: datetime) -> s
     return None
 
 
-def option_matches(c: Contract, o: OptionQuote, f: Filters) -> bool:
+def max_gap_days(c: Contract, f: Filters, now: datetime | None = None) -> float:
+    """How many days before the bet deadline the option may expire: fixed, or a share of the time left
+    (a 6-month bet can use the quarterly expiry a few days before the deadline; the gap is priced)."""
+    left = (c.window_end - (now or datetime.now(UTC))).total_seconds() / 86400.0
+    return max(f.max_uncovered_days, f.max_uncovered_frac * left)
+
+
+def option_matches(c: Contract, o: OptionQuote, f: Filters, now: datetime | None = None) -> bool:
     """Right type and side of the barrier, strike not absurdly far, expiry covers (almost) the window."""
     if o.coin != c.coin or o.ask is None or o.ask <= 0:
         return False
@@ -138,7 +145,7 @@ def option_matches(c: Contract, o: OptionQuote, f: Filters) -> bool:
     elif o.opt_type != "call" or not (c.level * (1.0 - f.max_strike_distance) <= o.strike < c.level):
         return False
     gap_days = (c.window_end - o.expiry).total_seconds() / 86400.0
-    if gap_days > f.max_uncovered_days:
+    if gap_days > max_gap_days(c, f, now):
         return False
     return not (o.bid and (o.ask - o.bid) / o.ask > f.max_option_spread)
 

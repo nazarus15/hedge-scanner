@@ -19,7 +19,10 @@ CLOB = "https://clob.polymarket.com"
 
 
 def family_of(slug: str, name: str) -> str | None:
-    """daily | weekly | monthly | yearly for a hit-price event slug of coin `name`, else None."""
+    """daily | weekly | monthly | yearly | dated for a hit-price event slug of coin `name`, else None.
+    dated = "when-will-<coin>-hit-<level>": one level, several deadlines (quarters up to a year+ ahead)."""
+    if re.fullmatch(rf"when-will-{name}-hit-[0-9a-z]+", slug):
+        return "dated"
     base = f"what-price-will-{name}-hit-"
     if not slug.startswith(base):
         return None
@@ -43,13 +46,30 @@ def parse_level(title: str) -> tuple[str, float] | None:
     return (TOUCH_UP if m.group(1) == "↑" else TOUCH_DOWN), float(m.group(2).replace(",", ""))
 
 
+def parse_dated_level(question: str, description: str) -> tuple[str, float] | None:
+    """'Will Bitcoin hit $100k by June 30, 2027?' + rules ('High' ≥ / 'Low' ≤) -> (kind, level)."""
+    m = re.search(r"\$([\d,]+(?:\.\d+)?)\s*([kKmM]?)\b", question or "")
+    if not m:
+        return None
+    level = float(m.group(1).replace(",", "")) * {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1.0)
+    d = description or ""
+    if '"Low"' in d or "less than or equal" in d:
+        return TOUCH_DOWN, level
+    if '"High"' in d or "greater than or equal" in d:
+        return TOUCH_UP, level
+    return None
+
+
 def parse_event(ev: dict, coin: str, family: str) -> list[Contract]:
     out = []
     url = f"https://polymarket.com/event/{ev['slug']}"
     for m in ev.get("markets") or []:
         if m.get("closed") or not m.get("active", True) or m.get("acceptingOrders") is False:
             continue
-        lv = parse_level(m.get("groupItemTitle", ""))
+        if family == "dated":
+            lv = parse_dated_level(m.get("question", ""), m.get("description") or ev.get("description", ""))
+        else:
+            lv = parse_level(m.get("groupItemTitle", ""))
         if not lv:
             continue
         tokens = json.loads(m.get("clobTokenIds") or "[]")
@@ -74,10 +94,13 @@ def parse_event(ev: dict, coin: str, family: str) -> list[Contract]:
 
 def discover(http: Http, coin: str, name: str) -> list[Contract]:
     """All open one-touch contracts of a coin, found through the public search."""
-    d = http.get(f"{GAMMA}/public-search", params={"q": f"what price will {name} hit",
-                                                     "events_status": "active", "limit_per_type": 50})
+    stubs = []
+    for q in (f"what price will {name} hit", f"when will {name} hit"):
+        d = http.get(f"{GAMMA}/public-search",
+                     params={"q": q, "events_status": "active", "limit_per_type": 50})
+        stubs += [s for s in d.get("events") or [] if s.get("slug") not in {x.get("slug") for x in stubs}]
     out = []
-    for stub in d.get("events") or []:
+    for stub in stubs:
         fam = family_of(stub.get("slug", ""), name)
         if not fam:
             continue
