@@ -96,3 +96,13 @@ def test_without_token_prints(capsys, monkeypatch):
     tg = channel.Telegram(None, None)
     assert tg.send("hi") is False
     assert "[channel] hi" in capsys.readouterr().out
+
+
+def test_no_channel_yet_then_first_digest_immediately(tmp_path, capsys):
+    db = storage.connect(tmp_path / "a.db")
+    res = _res()
+    channel.run(db, res, NOW, channel.Telegram(None, None))
+    assert "[channel]" in capsys.readouterr().out
+    tg = FakeTG()                                          # bot added 5 min later
+    out = channel.run(db, res, NOW + timedelta(minutes=5), tg)
+    assert out == {"new": 0, "digest": 1}

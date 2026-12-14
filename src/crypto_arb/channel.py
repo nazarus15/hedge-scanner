@@ -149,11 +149,14 @@ def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
         new_window_min: float = 120.0) -> dict:
     """Post new deals now and the digest when due. First run: remember the current deals silently."""
     deals = openable(res)
-    first = storage.meta_get(db, "channel_started") is None
+    live = bool(tg.token and tg.channel)
+    # until the bot can post, only the "seen" table is kept: the first real post is the digest
+    first = not live or storage.meta_get(db, "channel_started") is None
     fresh = new_deals(db, deals, now, new_window_min)
     posted = {"new": 0, "digest": 0}
     if first:
-        storage.meta_set(db, "channel_started", storage.iso(now))
+        if live:
+            storage.meta_set(db, "channel_started", storage.iso(now))
         fresh = []
     for o in fresh[:MAX_NEW_PER_RUN]:
         if tg.send("🆕 Нова зв'язка\n" + format_opportunity(o)):
@@ -165,5 +168,6 @@ def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
         for m in digest(deals, now):
             tg.send(m)
             posted["digest"] += 1
-        storage.meta_set(db, "last_digest", storage.iso(now))
+        if live:
+            storage.meta_set(db, "last_digest", storage.iso(now))
     return posted
