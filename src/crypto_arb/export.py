@@ -277,6 +277,22 @@ def _cross_rows(opps: list[dict]) -> str:
     return f"<div class=box><table>{head}{''.join(rows)}</table></div>" if rows else "<p class=muted>Немає.</p>"
 
 
+def _vol_gaps(gaps: list[dict]) -> str:
+    if not gaps:
+        return "<p class=muted>Немає даних.</p>"
+    rows = "".join(
+        f"<tr><td class=l>{escape(g['coin'])} {'↓' if g['kind'] == 'touch_down' else '↑'}{g['level']:,.6g} "
+        f"<a href='{escape(g['url'])}' target=_blank>{escape(g['venue'])}</a> <small>{g['days']:.0f} дн</small></td>"
+        f"<td>{g['yes']:.3f}</td><td>{g['bet_vol']:.0%}</td><td>{g['opt_iv']:.0%}</td>"
+        f"<td class={'good' if g['ratio'] > 1 else 'warn'}><b>{g['ratio']:.2f}×</b></td>"
+        f"<td class=l><small>{escape(g['opt'])}</small></td></tr>" for g in gaps)
+    return ("<p class=muted>σ ставки — волатильність, за якої ймовірність торкання дорівнює ціні YES (середина "
+            "bid/ask). Більше 1× — ставка «вважає» ринок рухливішим за опціони: NO дорогий, тут шукати зворотний "
+            "хедж. Менше 1× — YES дешевий відносно опціонів (ідея R2: YES + продаж опціону, ще не рахується).</p>"
+            "<div class=box><table><tr><th class=l>Контракт</th><th>YES</th><th>σ ставки</th><th>IV опціону</th>"
+            f"<th>Співвідн.</th><th class=l>Опціон</th></tr>{rows}</table></div>")
+
+
 def _paper_stats(db) -> str:
     """How the limit orders of paper positions ended: both filled / legged at market / cancelled."""
     rows = storage.all_positions(db, 1000)
@@ -350,6 +366,7 @@ def render(db) -> str:
 <h2>🔀 Крос-майданчик Polymarket ↔ Kalshi ({len(cross)})</h2>{_cross_rows(cross)}
 <h2>📄 Paper-позиції (симуляція, без реальних ордерів)</h2>{_paper_stats(db)}{_paper_rows(db)}
 <h2>Близькі до порогу (не пройшли фільтри)</h2>{_hedge_rows(near[:15])}
+<h2>📐 Розбіжність волатильності: ставки vs опціони</h2>{_vol_gaps(stats.get('vol_gaps', []))}
 <h2>Історія сканувань (3 дні)</h2><div class=box><table><tr><th>Час</th><th>Знайдено</th>
 <th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>"""
     now = datetime.now(UTC).strftime("%d.%m.%Y %H:%M")

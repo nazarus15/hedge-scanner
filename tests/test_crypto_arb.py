@@ -26,6 +26,7 @@ from crypto_arb.engine import (
     sync_option,
     top_edge,
     touch_exit_value,
+    vol_gap,
 )
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.export import _book, render
@@ -38,7 +39,7 @@ from crypto_arb.models import (
     Level,
     OptionQuote,
 )
-from crypto_arb.pricing import bs_price
+from crypto_arb.pricing import bs_price, touch_prob
 
 FX = Path(__file__).parent / "fixtures" / "arb"
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -734,3 +735,10 @@ def test_bet_limit_capped_by_24h_volume_else_market():
     dead = contract(volume_24h_usd=0.0)           # nothing traded: the bet is bought at the ask
     opp, _ = price_pair(dead, o, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, F0, NOW, "maker")
     assert opp.leg_exec["bet"] == "market" and opp.cost_bet / opp.n_contracts == 0.87
+
+
+def test_vol_gap_compares_bet_vol_with_option_iv():
+    p = touch_prob(60000, 55000, 30 / 365, 0.9)                 # YES priced at 90 % vol
+    c = contract(yes_bid=p - 0.005, yes_ask=p + 0.005)
+    g = vol_gap(c, [option(strike=55000), option(strike=65000)], 60000.0, NOW)
+    assert g["opt"].endswith("BTC-55000-P") and g["ratio"] == pytest.approx(0.9 / 0.6, rel=0.02)

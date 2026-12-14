@@ -89,6 +89,7 @@ def collect(cfg: Config, http: Http, contracts: list[Contract], spots: dict[str,
             try:
                 got = FETCH[v](http, coin, spec, cache)
                 h["n"] += len(got)
+                h.setdefault("by_coin", {})[coin] = len(got)    # before the hedging filter (diagnostics)
                 options += got
             except VenueUnavailable as e:
                 blocked.add(v)

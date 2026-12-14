@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from . import fees
 from .config import Config, Filters
@@ -502,6 +502,27 @@ class ScanResult:
     stats: dict[str, int] = field(default_factory=dict)
 
 
+def vol_gap(c: Contract, options: list[OptionQuote], spot: float, now: datetime) -> dict | None:
+    """Bet-implied touch volatility (from the YES mid) vs the option IV nearest to the barrier and deadline.
+    ratio > 1: the bet prices more movement than options (NO rich: reverse hedges); < 1: YES cheap."""
+    if c.yes_bid is None or c.yes_ask is None:
+        return None
+    days = (c.window_end - now).total_seconds() / 86400.0
+    if days <= 0.5:
+        return None
+    mid = (c.yes_bid + c.yes_ask) / 2.0
+    bv = implied_touch_vol(mid, spot, c.level, days / 365.0)
+    near = [o for o in options if o.mark_iv and o.coin == c.coin
+            and o.expiry >= c.window_end - timedelta(days=3)]
+    if not bv or not near:
+        return None
+    exp = min(o.expiry for o in near)
+    o = min((o for o in near if o.expiry == exp), key=lambda x: abs(x.strike - c.level))
+    return {"coin": c.coin, "title": c.title, "url": c.url, "venue": c.venue, "kind": c.kind,
+            "level": c.level, "days": days, "yes": mid, "bet_vol": bv, "opt_iv": o.mark_iv,
+            "opt": f"{o.venue} {o.instrument}", "ratio": bv / o.mark_iv}
+
+
 def best_per_contract(opps: list[Opportunity]) -> list[Opportunity]:
     best: dict[str, Opportunity] = {}
     for o in opps:
@@ -522,6 +543,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     res.spots = venues.spots(list(cfg.coins))
     priced: list[Opportunity] = []
     st = {"contracts": 0, "options": 0, "pairs_checked": 0, "pairs_priced": 0}
+    gaps: list[dict] = []
     for coin, spec in cfg.coins.items():
         contracts = venues.contracts(coin, spec, res.health)
         options = venues.options(coin, spec, res.health)
@@ -533,6 +555,10 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
         if not spot:
             continue
         res.spots.setdefault(coin, spot)
+        for c in contracts:
+            g = vol_gap(c, options, spot, now)
+            if g and 0.05 <= c.yes_bid <= 0.95:     # 1-tick prices make the implied vol meaningless
+                gaps.append(g)
         for c in contracts:
             if contract_ok(c, spot, f, now):
                 continue
@@ -581,5 +607,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     res.rejected = [o for o in best if passes(o, f) is not None][:30]
     res.cross = [o for o in cross_venue(res.contracts, venues, cfg, now) if passes(o, f) is None]
     st["cross"] = len(res.cross)
+    gaps.sort(key=lambda g: -g["ratio"])
+    st["vol_gaps"] = gaps[:12] + [g for g in gaps[-12:] if g not in gaps[:12]]   # both ends
     res.stats = st
     return res
