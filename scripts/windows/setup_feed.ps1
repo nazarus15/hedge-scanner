@@ -65,13 +65,32 @@ Set sh = CreateObject("WScript.Shell")
 sh.Run """" & Replace(WScript.ScriptFullName, "run_feed_hidden.vbs", "run_feed.cmd") & """", 0, True
 '@ | Set-Content -Encoding ASCII $Vbs
 
+# Registered for the current user only, without admin: a logon trigger "for any user" needs admin
+# (Access is denied), so the logon trigger names this user; if Windows still refuses, fall back to
+# schtasks.exe with a plain 10-minute schedule (always allowed for one's own tasks).
+$me = "$env:USERDOMAIN\$env:USERNAME"
 $action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$Vbs`""
 $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10)
-$logon = New-ScheduledTaskTrigger -AtLogOn
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 9) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName $Task -Action $action -Trigger @($every, $logon) -Settings $settings `
-    -Description "hedge-scanner: Bybit/Binance public quotes -> GitHub branch feed (read-only, no orders)" -Force | Out-Null
+$principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+$desc = "hedge-scanner: Bybit/Binance public quotes -> GitHub branch feed (read-only, no orders)"
+$logon = New-ScheduledTaskTrigger -AtLogOn -User $me
+function Try-Register($triggers) {
+    try {
+        Register-ScheduledTask -TaskName $Task -Action $action -Trigger $triggers -Settings $settings `
+            -Principal $principal -Description $desc -Force -ErrorAction Stop | Out-Null
+        return $true
+    } catch { Write-Host "  Register-ScheduledTask: $($_.Exception.Message) - trying a simpler schedule"; return $false }
+}
+$ok = Try-Register @($every, $logon)
+if (-not $ok) { $ok = Try-Register @($every) }
+if (-not $ok) {
+    $tr = if ($Vbs -match ' ') { "wscript.exe \`"$Vbs\`"" } else { "wscript.exe $Vbs" }
+    schtasks.exe /Create /F /TN $Task /SC MINUTE /MO 10 /TR $tr | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not create the scheduled task (schtasks exit $LASTEXITCODE)" }
+}
+Get-ScheduledTask -TaskName $Task | Format-Table TaskName, State -AutoSize
 
 Write-Host "Done. The feed updates every 10 min while this PC is on and you are logged in." -ForegroundColor Green
 Write-Host "Log: $Dir\feed.log   Page: https://nazarus15.github.io/hedge-scanner/arb/"
