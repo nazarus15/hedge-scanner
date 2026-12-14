@@ -28,6 +28,7 @@ class Filters:
     maker_volume_share: float = 0.5         # a bet limit catches at most this share of the 24 h volume
     maker_max_bet_spread: float = 0.03      # maker: NO/YES ask - bid at most 3c, else a limit rarely fills
     maker_max_option_spread: float = 0.15   # maker: option (ask - bid) / ask at most 15 %
+    min_profit_frac: float = 0.003          # guaranteed at least 0.3 % of the capital (worth the manual work)
     max_yes: float = 0.97                   # YES at/above this: touched already (the touch branch is gone)
     r2_buffer: float = 0.01                 # R2: short strike at least 1 % away from X (index basis)
 

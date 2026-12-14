@@ -484,6 +484,8 @@ def passes(opp: Opportunity, f: Filters) -> str | None:
         return f"капітал менший за ${f.min_capital_usd:,.0f}"
     if opp.min_profit < f.min_profit_usd:
         return f"прибуток менший за ${f.min_profit_usd:,.0f}"
+    if opp.capital > 0 and opp.min_profit / opp.capital < f.min_profit_frac:
+        return f"прибуток менший за {f.min_profit_frac:.1%} капіталу"
     if opp.apr < f.min_apr:
         return f"APR менший за {f.min_apr:.0%}"
     return None

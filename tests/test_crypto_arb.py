@@ -15,6 +15,7 @@ from crypto_arb.cross import pairs, price_cross
 from crypto_arb.engine import (
     candidates,
     contract_ok,
+    passes,
     limit_price,
     max_gap_days,
     option_matches,
@@ -773,3 +774,10 @@ def test_suspicious_deal_flag():
     assert suspicious({"capital": 89.0, "days": 0.25, "min_profit": 139.97})      # SOL 55, 14.12
     assert not suspicious({"capital": 822.0, "days": 17.3, "min_profit": 7.49})
     assert not suspicious({"capital": 100.0, "days": 200, "min_profit": 40.0})    # long deals may earn more
+
+
+def test_min_profit_relative_to_capital():
+    o = _opp()
+    f = Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0, min_profit_frac=o.min_profit / o.capital + 0.01)
+    assert "капіталу" in passes(o, f)
+    assert passes(o, Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0)) is None

@@ -85,9 +85,13 @@ def openable(res) -> list[Opportunity]:
     return sorted(res.opportunities + cross + extra, key=lambda o: -o.apr)
 
 
+GROUPS = [("reverse_hedge", "🛡 Хедж ставка + опціон"), ("cross_venue", "🔀 Між майданчиками"),
+          ("ladder", "🪜 Драбина рівнів"), ("digital_spread", "🎯 Ставка проти спреду")]
+
+
 def one_line(o: Opportunity) -> str:
     """'🛡 BTC ↑65,000 · до 01.01 — +$7.27 · APR 19% · 17 дн', the name links to the page card."""
-    return f"{title(o, f'{PAGE}#{o.anchor}')} — <b>{_money(o.min_profit)}</b> · {_rate(o)}"
+    return f"{title(o, f'{PAGE}#{o.anchor}')[2:]} — <b>{_money(o.min_profit)}</b> · {_rate(o)}"
 
 
 def digest(deals: list[Opportunity], now: datetime) -> list[str]:
@@ -97,12 +101,17 @@ def digest(deals: list[Opportunity], now: datetime) -> list[str]:
     if not deals:
         return [f"{head}\n\nЗараз жодна зв'язка не проходить фільтри.{tail}"]
     msgs, cur = [], head + "\n"
-    for i, o in enumerate(deals, 1):
-        line = f"\n{i}. {one_line(o)}"
-        if len(cur) + len(line) > MAX_LEN:
-            msgs.append(cur)
-            cur = f"<b>Зведення · {now:%d.%m %H:%M} UTC</b> (далі)\n"
-        cur += line
+    groups = [(name, [o for o in deals if o.strategy == s]) for s, name in GROUPS]
+    for name, items in groups:
+        if not items:
+            continue
+        block = [f"\n<b>{name}</b>"] + [f"• {one_line(o)}" for o in items]
+        for line in block:
+            line = line if line.startswith("\n") else "\n" + line
+            if len(cur) + len(line) > MAX_LEN:
+                msgs.append(cur)
+                cur = f"<b>Зведення · {now:%d.%m %H:%M} UTC</b> (далі)\n"
+            cur += line
     if len(cur) + len(tail) <= MAX_LEN:
         msgs.append(cur + tail)
     else:
