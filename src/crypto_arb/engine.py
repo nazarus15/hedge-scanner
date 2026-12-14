@@ -495,6 +495,7 @@ class ScanResult:
     opportunities: list[Opportunity] = field(default_factory=list)
     rejected: list[Opportunity] = field(default_factory=list)   # priced but below thresholds (top by APR)
     digital: list[Opportunity] = field(default_factory=list)    # R2: digital vs option spread (display only)
+    ladder: list[Opportunity] = field(default_factory=list)     # one venue: YES easier + NO harder level
     cross: list[Opportunity] = field(default_factory=list)
     health: dict[str, dict] = field(default_factory=dict)  # venue -> {"ok", "n", "error"}
     spots: dict[str, float] = field(default_factory=dict)
@@ -630,6 +631,9 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     st["cross"] = len(res.cross)
     res.digital = sorted((o for o in digital if passes(o, f) is None), key=lambda o: -o.min_profit)
     st["digital"] = len(res.digital)
+    from .ladder import ladder
+    res.ladder = [o for o in ladder(res.contracts, venues, cfg, now) if passes(o, f) is None]
+    st["ladder"] = len(res.ladder)
     gaps.sort(key=lambda g: -g["ratio"])
     st["vol_gaps"] = gaps[:12] + [g for g in gaps[-12:] if g not in gaps[:12]]   # both ends
     res.stats = st

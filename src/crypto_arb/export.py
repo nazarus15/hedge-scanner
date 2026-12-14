@@ -324,18 +324,24 @@ def _hedge_cards(opps: list[dict]) -> str:
     return "".join(out) or "<div class=empty>Зараз немає угод, що проходять фільтри.</div>"
 
 
-def _cross_cards(opps: list[dict]) -> str:
+def _what(c: dict) -> str:
+    arrow = "↓" if c["kind"] == "touch_down" else "↑"
+    return f" «{arrow}{c['level']:,.6g} до {_date(c['window_end'])}»"
+
+
+def _cross_cards(opps: list[dict], ladder: bool = False) -> str:
     out = []
     for o in sorted(opps, key=lambda o: o["contract"]["venue"] != "polymarket"):   # risky direction last
         c, oc = o["contract"], o["other_contract"]
         n = o["n_contracts"]
         steps = [
-            f"Купи <b>YES</b> на <a href='{escape(c['url'])}' target=_blank>{_v(c['venue'])}</a> — "
-            f"{n:,.0f} × {o['cost_bet'] / n:.3f}<span class=tag>{_how(o, 'bet')}</span>",
-            f"Купи <b>NO</b> на <a href='{escape(oc['url'])}' target=_blank>{_v(oc['venue'])}</a> — "
-            f"{n:,.0f} × {o['cost_option'] / n:.3f}<span class=tag>{_how(o, 'opt')}</span>",
+            f"Купи <b>YES</b>{_what(c) if ladder else ''} на <a href='{escape(c['url'])}' target=_blank>"
+            f"{_v(c['venue'])}</a> — {n:,.0f} × {o['cost_bet'] / n:.3f}<span class=tag>{_how(o, 'bet')}</span>",
+            f"Купи <b>NO</b>{_what(oc) if ladder else ''} на <a href='{escape(oc['url'])}' target=_blank>"
+            f"{_v(oc['venue'])}</a> — {n:,.0f} × {o['cost_option'] / n:.3f}<span class=tag>{_how(o, 'opt')}</span>",
         ]
-        warn = "" if c["venue"] == "polymarket" else "Ризиковий напрям: правила розрахунку майданчиків різні."
+        warn = ("" if ladder or c["venue"] == "polymarket" else
+                "Ризиковий напрям: правила розрахунку майданчиків різні.")
         out.append(_card(o, steps, "", _cross_detail(o), warn))
     return "".join(out) or "<div class=empty>Зараз немає пар, що проходять фільтри.</div>"
 
@@ -456,6 +462,9 @@ GLOSSARY = """<p>Кожна угода — дві покупки, які раз�
 <p><b>Ставка проти спреду.</b> Kalshi «BTC вище X о 08:00 UTC» і опціонний спред, що спливає тієї ж
 миті: NO + кол-спред нижче X (або YES + пут-спред вище X) виплачують щонайменше стільки ж за будь-якої ціни.
 З'являється лише близько 07:00–08:00 UTC, коли Kalshi виставляє ринок на цю годину.</p>
+<p><b>Драбина рівнів.</b> На одному майданчику «BTC торкнеться 120k до червня» не може статися без
+«торкнеться 110k до червня» (чи «120k до грудня»). Якщо легша подія дешевша за важчу, YES на легшу + NO на
+важчу платять щонайменше $1.</p>
 <p><b>ліміт / маркет.</b> Ліміт — ставимо ордер і чекаємо продавця (дешевше, але може не виконатись).
 Маркет — забираємо з книги одразу.</p>
 <p><b>APR</b> — прибуток у річних відсотках від капіталу. <b>H*</b> — рівень, до якого опціон ще можна продати
@@ -472,12 +481,13 @@ def render(db) -> str:
         near = [o for o in opps if o["strategy"] == "reverse_hedge" and not o["passed"]]
         cross = [o for o in opps if o["strategy"] == "cross_venue"]
         digital = [o for o in opps if o["strategy"] == "digital_spread"]
+        ladder = [o for o in opps if o["strategy"] == "ladder"]
         mode = next((o.get("execution", "taker") for o in opps), "maker")
         health = json.loads(run["health"] or "{}")
         stats = json.loads(run["stats"] or "{}")
         spots = json.loads(run["spots"] or "{}")
-        status = _status(run, health, len(hedges) + len(cross) + len(digital))
-        coins = sorted({o["coin"] for o in hedges + cross + digital})
+        status = _status(run, health, len(hedges) + len(cross) + len(digital) + len(ladder))
+        coins = sorted({o["coin"] for o in hedges + cross + digital + ladder})
         bar = ("<div class=bar><button class=on onclick='flt(this)' data-c=''>Усі</button>" + "".join(
             f"<button onclick='flt(this)' data-c='{escape(c)}'>{escape(c)}</button>" for c in coins) + "</div>"
             if len(coins) > 1 else "")
@@ -506,6 +516,8 @@ def render(db) -> str:
                 + _hedge_cards(hedges)
                 + f"<h2>Між майданчиками</h2><p class=sub>Polymarket ↔ Kalshi, та сама подія · {len(cross)}</p>"
                 + _cross_cards(cross)
+                + (f"<h2>Драбина рівнів</h2><p class=sub>Один майданчик: легша подія дешевша за важчу · "
+                   f"{len(ladder)}</p>" + _cross_cards(ladder, ladder=True) if ladder else "")
                 + (f"<h2>Ставка проти спреду</h2><p class=sub>«Вище X о 08:00 UTC» на Kalshi + опціонний спред "
                    f"з тією самою експірацією · {len(digital)}</p>" + _digital_cards(digital) if digital else "")
                 + "<h2>Ще</h2>"

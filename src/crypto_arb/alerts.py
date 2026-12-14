@@ -32,10 +32,13 @@ def format_opportunity(o: Opportunity) -> str:
             f"Капітал {_usd(o.capital)} · гарантовано {_usd(o.min_profit)} за будь-якої ціни · маржа окремо",
             c.url,
         ]
-    elif o.strategy == "cross_venue":
+    elif o.strategy in ("cross_venue", "ladder"):
         oc = o.other_contract
+        title = (f"🔀 Крос-арбітраж {o.coin} {arrow}{c.level:g}" if o.strategy == "cross_venue" else
+                 f"🪜 Драбина {o.coin}: YES {arrow}{c.level:g} до {c.window_end:%d.%m} "
+                 f"+ NO {arrow}{oc.level:g} до {oc.window_end:%d.%m}")
         lines = [
-            f"🔀 Крос-арбітраж {o.coin} {arrow}{c.level:g} · APR {o.apr:.0%}",
+            f"{title} · APR {o.apr:.0%}",
             f"YES {c.venue} ({_usd(o.cost_bet / o.n_contracts)}) + NO {oc.venue} "
             f"({_usd(o.cost_option / o.n_contracts)}) × {o.n_contracts:,.0f}",
             f"Капітал {_usd(o.capital)} · прибуток {_usd(o.min_profit)} · {o.days:.1f} дн.",
