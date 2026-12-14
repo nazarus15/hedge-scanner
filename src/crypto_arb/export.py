@@ -35,6 +35,7 @@ color:var(--fg);cursor:pointer}.bar button.on{background:var(--fg);color:var(--b
 .top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap}
 .name{font-size:21px;font-weight:600}
 .meta{color:var(--mute);font-size:14px}
+.new{color:var(--acc);font-weight:600}
 .cp{font:inherit;font-size:15px;border:0;background:none;color:var(--acc);cursor:pointer;padding:0;margin-left:18px}
 .big{font-size:40px;font-weight:600;letter-spacing:-.02em;line-height:1.1;margin:14px 0 2px}
 .facts{color:var(--mute);font-size:15px}
@@ -104,6 +105,8 @@ def _alive(o: dict) -> str:
     if not o.get("since"):
         return ""
     m = (datetime.now(UTC) - datetime.fromisoformat(o["since"])).total_seconds() / 60.0
+    if o.get("new"):
+        return " · <span class=new>нова</span>"
     return f" · тримається {m / 60:.1f} год" if m >= 120 else f" · тримається {m:.0f} хв"
 
 
@@ -281,6 +284,10 @@ def _money(x: float) -> str:
     return f"{'+' if x >= 0 else '−'}${abs(x):,.0f}" if abs(x) >= 100 else f"{'+' if x >= 0 else '−'}${abs(x):,.2f}"
 
 
+def _left(days: float) -> str:
+    return f"{days * 24:.0f} год" if days < 2 else f"{days:.1f} дн"
+
+
 def _card(o: dict, steps: list[str], extra: str, detail: str, warn: str = "") -> str:
     c = o["contract"]
     arrow = "↓" if c["kind"] == "touch_down" else "↑"
@@ -289,7 +296,7 @@ def _card(o: dict, steps: list[str], extra: str, detail: str, warn: str = "") ->
     lis = "".join(f"<li>{s}</li>" for s in steps)
     return (f"<div class=card{rid} data-c='{escape(o['coin'])}'><div class=top>"
             f"<div class=name>{escape(o['coin'])} {arrow} {c['level']:,.6g}</div>"
-            f"<div class=meta>до {_date(c['window_end'])} · {o['days']:.1f} дн{_alive(o)}</div></div>"
+            f"<div class=meta>до {_date(c['window_end'])} · {_left(o['days'])}{_alive(o)}</div></div>"
             f"<div class='big {_cls(o['min_profit'])}'>{_money(o['min_profit'])}</div>"
             f"<div class=facts>гарантовано щонайменше · APR {_f(o['apr'], '{:.0%}')} · капітал "
             f"{_f(o['capital'], '${:,.0f}')}{extra}</div>"
@@ -477,6 +484,9 @@ def render(db) -> str:
         status, body = "Ще не було жодного сканування.", ""
     else:
         opps = storage.run_opportunities(db, run["id"])
+        had_prev = storage.previous_run(db, run["id"]) is not None
+        for o in opps:
+            o["new"] = had_prev and o.get("since") == run["ts"]
         hedges = [o for o in opps if o["strategy"] == "reverse_hedge" and o["passed"]]
         near = [o for o in opps if o["strategy"] == "reverse_hedge" and not o["passed"]]
         cross = [o for o in opps if o["strategy"] == "cross_venue"]

@@ -676,10 +676,11 @@ def test_deal_lifetime_carried_across_scans(tmp_path):
         storage.save_run(db, res)
         if i == 2:
             assert o.since == storage.iso(t0)                     # unbroken since the first scan
+            assert "тримається" in render(db)
     assert o.since == storage.iso(t0 + timedelta(minutes=20))     # a new streak after the gap
     lt = storage.lifetimes(db, 3)
     assert lt["n"] == 1 and lt["median_min"] == 10.0 and lt["single_share"] == 0
-    assert "тримається" in render(db)
+    assert "class=new" in render(db)                              # reappeared in the last scan: «нова»
 
 
 def test_kalshi_series_autodiscovery_keeps_only_one_touch():

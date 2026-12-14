@@ -109,6 +109,10 @@ def last_run(db: sqlite3.Connection) -> sqlite3.Row | None:
     return db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
 
 
+def previous_run(db: sqlite3.Connection, run_id: int):
+    return db.execute("SELECT id, ts FROM runs WHERE id < ? ORDER BY id DESC LIMIT 1", (run_id,)).fetchone()
+
+
 def run_opportunities(db: sqlite3.Connection, run_id: int) -> list[dict]:
     rows = db.execute("SELECT data, passed FROM opportunities WHERE run_id = ? ORDER BY apr DESC", (run_id,))
     return [dict(json.loads(r["data"]), passed=bool(r["passed"])) for r in rows]

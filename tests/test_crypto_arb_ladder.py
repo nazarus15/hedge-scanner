@@ -1,11 +1,13 @@
 """Ladder: YES on the easier one-touch + NO on the harder one on the same venue pays at least $1."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
-from crypto_arb import ladder
+from crypto_arb import ladder, storage
 from crypto_arb.config import Config, Filters
+from crypto_arb.export import render
 from crypto_arb.models import SRC_CF_TRIMMED, TOUCH_DOWN, TOUCH_UP, Contract, Level
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -44,3 +46,20 @@ def test_ladder_hand_calc():
     assert o.strategy == "ladder" and o.n_contracts == 100
     assert o.min_profit == pytest.approx(6.85)
     assert "щонайменше $1" in o.notes[0]
+
+
+def test_new_badge_only_after_a_previous_scan(tmp_path):
+    cfg = Config(coins={"BTC": {}}, venues={}, filters=Filters(), execution="taker")
+    db = storage.connect(tmp_path / "a.db")
+
+    def run(t, deals):
+        storage.save_run(db, SimpleNamespace(started=t, opportunities=[], cross=[], digital=[], ladder=deals,
+                                             rejected=[], stats={}, health={}, spots={}))
+
+    deal = ladder.ladder([k(100000, 0.29, 0.30), k(110000, 0.40, 0.41)], V(), cfg, NOW)
+    run(NOW, deal)
+    assert "class=new" not in render(db)                    # first scan ever: nothing to compare with
+    run(NOW + timedelta(minutes=5), [])
+    run(NOW + timedelta(minutes=10), deal)
+    html = render(db)
+    assert "class=new" in html and "Драбина рівнів" in html and "«↑110,000 до" in html
