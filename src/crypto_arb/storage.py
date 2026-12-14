@@ -73,8 +73,15 @@ def save_run(db: sqlite3.Connection, res) -> int:
     return run_id
 
 
-def prune(db: sqlite3.Connection, keep_days: float = 30.0) -> None:
-    """Keep the DB small enough for the `data` branch: drop rejected rows and runs older than keep_days."""
+SLIM_KEYS = ("strategy", "coin", "key", "anchor", "since", "apr", "min_profit", "capital", "days")
+
+
+def prune(db: sqlite3.Connection, keep_days: float = 14.0) -> None:
+    """Keep the DB small for the `data` branch (a scan every 5 min = 288 runs a day).
+
+    Runs older than keep_days go. Of the rest, only the last two keep the full deal data (books, ladder,
+    plan): older ones keep the few fields that lifetimes / history read, and stats without vol_gaps.
+    Rejected rows are kept for the last run only."""
     cutoff = iso(datetime.now(UTC) - timedelta(days=keep_days))
     old = [r[0] for r in db.execute("SELECT id FROM runs WHERE ts < ?", (cutoff,))]
     for rid in old:
@@ -82,7 +89,20 @@ def prune(db: sqlite3.Connection, keep_days: float = 30.0) -> None:
         db.execute("DELETE FROM runs WHERE id = ?", (rid,))
     last = db.execute("SELECT MAX(id) FROM runs").fetchone()[0] or 0
     db.execute("DELETE FROM opportunities WHERE passed = 0 AND run_id < ?", (last,))
+    keep = last - 1
+    for r in db.execute("SELECT run_id, key, data FROM opportunities WHERE run_id < ? AND length(data) > 600",
+                        (keep,)).fetchall():
+        d = json.loads(r["data"])
+        slim = {k: d.get(k) for k in SLIM_KEYS}
+        db.execute("UPDATE opportunities SET data = ? WHERE run_id = ? AND key = ?",
+                   (dumps(slim), r["run_id"], r["key"]))
+    q = "SELECT id, stats FROM runs WHERE id < ? AND stats LIKE '%vol_gaps%'"
+    for r in db.execute(q, (keep,)).fetchall():
+        st = json.loads(r["stats"] or "{}")
+        st.pop("vol_gaps", None)
+        db.execute("UPDATE runs SET stats = ? WHERE id = ?", (dumps(st), r["id"]))
     db.commit()
+    db.execute("VACUUM")
 
 
 def meta_get(db: sqlite3.Connection, k: str) -> str | None:

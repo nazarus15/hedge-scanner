@@ -744,3 +744,19 @@ def test_vol_gap_compares_bet_vol_with_option_iv():
     c = contract(yes_bid=p - 0.005, yes_ask=p + 0.005)
     g = vol_gap(c, [option(strike=55000), option(strike=65000)], 60000.0, NOW)
     assert g["opt"].endswith("BTC-55000-P") and g["ratio"] == pytest.approx(0.9 / 0.6, rel=0.02)
+
+
+def test_prune_slims_old_runs_but_keeps_lifetimes(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    o = _opp()
+    t0 = datetime.now(UTC) - timedelta(minutes=30)
+    for i in range(4):
+        storage.save_run(db, SimpleNamespace(started=t0 + timedelta(minutes=5 * i), stats={"vol_gaps": []},
+                                             health={}, spots={}, opportunities=[o], cross=[], rejected=[]))
+    before = storage.lifetimes(db, 3)
+    storage.prune(db)
+    sizes = [r[0] for r in db.execute("SELECT length(data) FROM opportunities ORDER BY run_id")]
+    assert sizes[0] < 600 and sizes[1] < 600 and sizes[-1] > 600        # the last two runs keep the books
+    assert "vol_gaps" not in db.execute("SELECT stats FROM runs ORDER BY id LIMIT 1").fetchone()[0]
+    assert storage.lifetimes(db, 3) == before
+    assert "Зворотний хедж" in render(db)
