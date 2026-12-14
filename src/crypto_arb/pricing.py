@@ -203,11 +203,13 @@ def cost_of(levels: list[tuple[float, float]], qty: float) -> tuple[float, float
 
 
 def branches(n: float, cost_bet: float, fee_bet: float, q: float, cost_opt: float, fee_opt: float,
-             cov: float, sell_fee: float, haircut: float) -> tuple[float, float]:
-    """(A not touched, B touched) P&L in USD."""
+             cov: float, sell_fee: float, haircut: float,
+             exit_value: float | None = None) -> tuple[float, float]:
+    """(A not touched, B touched) P&L in USD. exit_value: what one option sells for at the touch
+    (default: intrinsic value `cov` minus the haircut)."""
     capital = cost_bet + fee_bet + cost_opt + fee_opt
     a = n - capital
-    b = q * cov * (1.0 - haircut) - sell_fee - capital
+    b = q * (exit_value if exit_value is not None else cov * (1.0 - haircut)) - sell_fee - capital
     return a, b
 
 

@@ -25,6 +25,7 @@ from crypto_arb.engine import (
     sync_contract,
     sync_option,
     top_edge,
+    touch_exit_value,
 )
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.export import _book, render
@@ -37,6 +38,7 @@ from crypto_arb.models import (
     Level,
     OptionQuote,
 )
+from crypto_arb.pricing import bs_price
 
 FX = Path(__file__).parent / "fixtures" / "arb"
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -220,7 +222,8 @@ def option(strike=65000.0, ask=900.0, bid=850.0, days=31, opt_type="put", venue=
                        settlement="inverse", fee_rate=0.0003, fee_cap=0.125)
 
 
-F0 = Filters(touch_exit_haircut=0.0, max_capital_usd=1e9, min_capital_usd=0, min_profit_usd=0, min_apr=0)
+F0 = Filters(touch_exit_haircut=0.0, exit_iv_factor=0.0, max_capital_usd=1e9, min_capital_usd=0,
+             min_profit_usd=0, min_apr=0)
 
 
 def test_price_pair_matches_hand_calc():
@@ -685,3 +688,18 @@ def test_kalshi_series_autodiscovery_keeps_only_one_touch():
     assert not kalshi.one_touch_rules("If the simple average of the sixty seconds of BRTI before 5 PM EST is "
                                       "above 56249.99 at 5 PM EST on Dec 15, 2026")
     assert kalshi.family_of("KXBTCHIT95K") == "dated"
+
+
+def test_touch_exit_uses_time_value_when_the_option_outlives_the_bet():
+    f = Filters()
+    c = contract()                                  # ↓55000 in 30 days
+    long_put = option(days=120)                     # 90 days left after the deadline
+    v, timed = touch_exit_value(c, long_put, 10000.0, f)
+    assert timed and v > 10000.0 * 0.99
+    assert v == pytest.approx(bs_price("put", 55000, 65000, 90 / 365, 0.6 * 0.7) * (1 - 50 / 900 / 2))
+    v0, timed0 = touch_exit_value(c, option(days=30), 10000.0, f)   # expires at the deadline: intrinsic
+    assert not timed0 and v0 == pytest.approx(9900.0)
+    opp, _ = price_pair(c, long_put, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, f, NOW)
+    flat, _ = price_pair(c, long_put, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0,
+                         Filters(exit_iv_factor=0), NOW)
+    assert opp.profit_touched > flat.profit_touched and opp.profit_not_touched == flat.profit_not_touched

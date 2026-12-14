@@ -16,6 +16,7 @@ from .config import Config, Filters
 from .models import TOUCH_DOWN, Contract, ExitRule, Leg, Level, Opportunity, OptionQuote
 from .pricing import (
     branches,
+    bs_price,
     cost_of,
     cover,
     implied_touch_vol,
@@ -305,7 +306,9 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
         fee_bet = bet_fee_total(c, n, cost_bet / n)
         fee_opt = fees.option_fee(cost_opt / q, o.index, q, o.fee_rate, o.fee_cap)
     sell_fee = option_sell_fee(o.fee_rate, o.fee_cap, cov, c.level, q)
-    a, b = branches(n, cost_bet, fee_bet, q, cost_opt, fee_opt, cov, sell_fee, f.touch_exit_haircut)
+    exit_v, timed = touch_exit_value(c, o, cov, f)
+    a, b = branches(n, cost_bet, fee_bet, q, cost_opt, fee_opt, cov, sell_fee, f.touch_exit_haircut,
+                    exit_v)
     capital = cost_bet + fee_bet + cost_opt + fee_opt
     days = max((c.window_end - now).total_seconds() / 86400.0, 1e-6)
 
@@ -352,6 +355,9 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
         notes.append(f"NO {worst_no:.3f} ({how[leg_exec['bet']]}), опціон ${worst_opt:,.2f}/монета "
                      f"({how[leg_exec['opt']]}) — ліміт виконується не гарантовано; спершу лімітна нога, "
                      "маркетна — одразу після її виконання")
+    if timed:
+        notes.append(f"при торканні опціон продається з часовою вартістю: ≥ ${exit_v:,.2f}/монета "
+                     f"(внутрішня ${cov:,.2f}; IV ×{f.exit_iv_factor:g}, час після дедлайну, − пів-спреду)")
     if q * cov > n * 1.02:
         notes.append(f"перехедж: мін. лот опціону {o.min_qty:g} покриває {q * cov:,.0f} контрактів, "
                      f"ставка — {n:,.0f}; зайва премія врахована в капіталі")
@@ -390,6 +396,20 @@ def pick_execution(mk: Opportunity | None, tk: Opportunity | None, f: Filters) -
                                f"${mk.min_profit:,.2f} лімітом (глибший стакан)")
             return tk
     return mk
+
+
+def touch_exit_value(c: Contract, o: OptionQuote, cov: float, f: Filters) -> tuple[float, bool]:
+    """What one option sells for when the barrier is touched: at least intrinsic minus the haircut; if the
+    option outlives the bet, its Black-Scholes value at H with the time left after the *deadline* (the
+    latest possible touch, so the least time value), IV cut to exit_iv_factor, minus half today's spread.
+    Measured 14.12: ITM bids sit 1-20 % above intrinsic (median), 10 % of them 1-4 % under it."""
+    base = cov * (1.0 - f.touch_exit_haircut)
+    t = (o.expiry - c.window_end).total_seconds() / YEAR_S
+    if t <= 0 or not o.mark_iv or f.exit_iv_factor <= 0:
+        return base, False
+    rel = (o.ask - o.bid) / o.ask if o.bid and o.ask else 0.10
+    v = bs_price(o.opt_type, c.level, o.strike, t, o.mark_iv * f.exit_iv_factor) * (1.0 - rel / 2.0)
+    return (v, True) if v > base else (base, False)
 
 
 def ladder_of(steps) -> list[list[float]]:
