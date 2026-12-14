@@ -59,7 +59,7 @@ def format_opportunity(o: Opportunity) -> str:
                                      "не прибутково — лише лімітами"))
     if o.notes:
         lines.append("ℹ️ " + "; ".join(o.notes))
-    lines.append(PAGE)
+    lines.append(f"{PAGE}#{o.anchor}")
     lines.append(DISCLAIMER)
     return "\n".join(lines)
 

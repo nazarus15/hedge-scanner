@@ -173,9 +173,17 @@ class Opportunity:
         second = self.option.key if self.option else (self.other_contract.key if self.other_contract else "")
         return f"{self.strategy}|{self.contract.key}|{second}"
 
+    @property
+    def anchor(self) -> str:
+        """Stable short id of the deal for page links (#d-xxxxxxxx)."""
+        import hashlib
+
+        return "d-" + hashlib.sha1(self.key.encode()).hexdigest()[:8]
+
     def to_dict(self) -> dict:
         d = asdict(self)
-        d.update(capital=self.capital, min_profit=self.min_profit, apr=self.apr, key=self.key)
+        d.update(capital=self.capital, min_profit=self.min_profit, apr=self.apr, key=self.key,
+                 anchor=self.anchor)
         return d
 
 

@@ -714,3 +714,12 @@ def test_paper_limit_stats_on_page(tmp_path):
                                          cross=[], rejected=[]))
     html = render(db)
     assert "Лімітні paper-ордери: 1" in html and "ще чекають 1" in html
+
+
+def test_deal_links_point_to_the_page_row(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    o = _opp()
+    storage.save_run(db, SimpleNamespace(started=NOW, stats={}, health={}, spots={}, opportunities=[o],
+                                         cross=[], rejected=[]))
+    assert o.anchor.startswith("d-") and f"id={o.anchor}" in render(db)
+    assert f"#{o.anchor}" in format_opportunity(o)

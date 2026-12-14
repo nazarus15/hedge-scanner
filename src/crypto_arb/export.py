@@ -9,7 +9,8 @@ from pathlib import Path
 
 from . import storage
 
-CSS = """
+CSS = """tr.hl td{background:#1f3a5f}
+
 body{font:14px/1.45 system-ui,sans-serif;margin:0;padding:16px;background:#0f1115;color:#e6e6e6}
 h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px;color:#9cc4ff}
 a{color:#7fb2ff}small,.muted{color:#8a8f98}
@@ -33,8 +34,10 @@ tr.take td{background:#14301f}tr.ours td{background:#13284a;color:#9cc4ff;font-w
 """
 
 JS = """
-function tg(r,e){if(e.target.closest('a'))return;const d=r.nextElementSibling;d.hidden=!d.hidden;
+function tg(r,e){if(e&&e.target.closest('a'))return;const d=r.nextElementSibling;d.hidden=!d.hidden;
 r.classList.toggle('open')}
+addEventListener('DOMContentLoaded',()=>{const r=location.hash&&document.getElementById(location.hash.slice(1));
+if(r){tg(r);r.scrollIntoView({block:'center'});r.classList.add('hl')}});
 """
 
 
@@ -216,8 +219,9 @@ def _cross_detail(o: dict) -> str:
     ]) + "</div>"
 
 
-def _row(cells: str, detail: str, ncols: int) -> str:
-    return (f"<tr class=row onclick='tg(this,event)'>{cells}<td class=tg>▸</td></tr>"
+def _row(cells: str, detail: str, ncols: int, anchor: str = "") -> str:
+    rid = f" id={escape(anchor)}" if anchor else ""
+    return (f"<tr class=row{rid} onclick='tg(this,event)'>{cells}<td class=tg>▸</td></tr>"
             f"<tr class=det hidden><td colspan={ncols + 1}>{detail}</td></tr>")
 
 
@@ -244,7 +248,7 @@ def _hedge_rows(opps: list[dict]) -> str:
             f"<td class={_cls(o['apr'])}><b>{_f(o['apr'], '{:.0%}')}</b></td>"
             f"<td>{_f(o['days'], '{:.1f}')}</td>"
             f"<td>{_f(o['recovery_level'], '{:,.6g}')}<br><small>{_f(o['recovery_buffer'], '{:+.2%}')}</small></td>",
-            _hedge_detail(o), 11))
+            _hedge_detail(o), 11, o.get("anchor", "")))
     head = ("<tr><th class=l>Контракт</th><th>YES</th><th class=l>Опціон</th><th>Капітал</th>"
             "<th>Не торкн.</th><th>Торкн.</th><th>Без покриття</th><th>Мін.</th><th>APR</th><th>Дн.</th>"
             "<th>H*</th><th class=l></th></tr>")
@@ -267,7 +271,7 @@ def _cross_rows(opps: list[dict]) -> str:
             f"<td class={_cls(o['min_profit'])}>{_f(o['min_profit'], '${:,.2f}')}</td>"
             f"<td class={_cls(o['apr'])}>{_f(o['apr'], '{:.0%}')}</td><td>{o['days']:.1f}</td>"
             f"<td class=l><small>{escape('; '.join(o['notes']))}</small></td>",
-            _cross_detail(o), 8))
+            _cross_detail(o), 8, o.get("anchor", "")))
     head = ("<tr><th class=l>Рівень</th><th class=l>Ноги</th><th>К-сть</th><th>Капітал</th><th>Прибуток</th>"
             "<th>APR</th><th>Дн.</th><th class=l>Примітки</th><th></th></tr>")
     return f"<div class=box><table>{head}{''.join(rows)}</table></div>" if rows else "<p class=muted>Немає.</p>"
