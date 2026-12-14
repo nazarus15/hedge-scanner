@@ -51,6 +51,15 @@ def dumps(x) -> str:
 
 
 def save_run(db: sqlite3.Connection, res) -> int:
+    # deal lifetime: carried over while the deal passes in consecutive scans
+    prev = last_run(db)
+    since = {}
+    if prev:
+        q = "SELECT key, data FROM opportunities WHERE run_id = ? AND passed = 1"
+        for r in db.execute(q, (prev["id"],)):
+            since[r["key"]] = json.loads(r["data"]).get("since") or prev["ts"]
+    for o in res.opportunities + res.cross:
+        o.since = since.get(o.key) or iso(res.started)
     cur = db.execute("INSERT INTO runs(ts, stats, health, spots) VALUES (?,?,?,?)",
                      (iso(res.started), dumps(res.stats), dumps(res.health), dumps(res.spots)))
     run_id = cur.lastrowid
@@ -102,6 +111,39 @@ def last_run(db: sqlite3.Connection) -> sqlite3.Row | None:
 def run_opportunities(db: sqlite3.Connection, run_id: int) -> list[dict]:
     rows = db.execute("SELECT data, passed FROM opportunities WHERE run_id = ? ORDER BY apr DESC", (run_id,))
     return [dict(json.loads(r["data"]), passed=bool(r["passed"])) for r in rows]
+
+
+def lifetimes(db: sqlite3.Connection, days: float = 3.0) -> dict:
+    """How long deals keep passing in consecutive scans (ended runs only): {n, median_min, single_share}.
+    The question it answers: is there time to place the orders by hand?"""
+    since = iso(datetime.now(UTC) - timedelta(days=days))
+    runs = [(r["id"], datetime.fromisoformat(r["ts"])) for r in
+            db.execute("SELECT id, ts FROM runs WHERE ts >= ? ORDER BY id", (since,))]
+    if len(runs) < 2:
+        return {"n": 0}
+    pos = {rid: i for i, (rid, _) in enumerate(runs)}
+    seen: dict[str, list[int]] = {}
+    q = "SELECT run_id, key FROM opportunities WHERE passed = 1 AND run_id >= ?"
+    for r in db.execute(q, (runs[0][0],)):
+        if r["run_id"] in pos:
+            seen.setdefault(r["key"], []).append(pos[r["run_id"]])
+    ended = []
+    for idx in seen.values():
+        idx.sort()
+        start = prev = idx[0]
+        for x in [*idx[1:], None]:
+            if x is not None and x == prev + 1:
+                prev = x
+                continue
+            if prev < len(runs) - 1:          # the streak ended before the last scan
+                ended.append((runs[prev][1] - runs[start][1]).total_seconds() / 60.0)
+            if x is not None:
+                start = prev = x
+    if not ended:
+        return {"n": 0}
+    ended.sort()
+    return {"n": len(ended), "median_min": ended[len(ended) // 2],
+            "single_share": sum(1 for x in ended if x == 0) / len(ended)}
 
 
 def history(db: sqlite3.Connection, days: float = 7.0) -> list[sqlite3.Row]:

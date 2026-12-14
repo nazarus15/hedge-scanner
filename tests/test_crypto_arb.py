@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -657,3 +658,19 @@ def test_quotes_synced_from_books_and_broken_quotes_rejected():
     assert not option_sane(option(strike=75000, ask=900))       # put 75000 at index 70000: under 5000
     assert not option_sane(option(ask=800, bid=850))                     # crossed
     assert option_sane(option())
+
+
+def test_deal_lifetime_carried_across_scans(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    o = _opp()
+    t0 = datetime.now(UTC) - timedelta(minutes=30)
+    for i, present in enumerate([True, True, True, False, True]):
+        res = SimpleNamespace(started=t0 + timedelta(minutes=5 * i), stats={}, health={}, spots={},
+                              opportunities=[o] if present else [], cross=[], rejected=[])
+        storage.save_run(db, res)
+        if i == 2:
+            assert o.since == storage.iso(t0)                     # unbroken since the first scan
+    assert o.since == storage.iso(t0 + timedelta(minutes=20))     # a new streak after the gap
+    lt = storage.lifetimes(db, 3)
+    assert lt["n"] == 1 and lt["median_min"] == 10.0 and lt["single_share"] == 0
+    assert "тримається" in render(db)

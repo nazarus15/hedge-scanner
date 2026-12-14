@@ -59,6 +59,14 @@ def _date(s: str) -> str:
 FAMILY_UA = {"daily": "денна", "weekly": "тижнева", "monthly": "місячна", "yearly": "річна", "dated": "до дати"}
 
 
+def _alive(o: dict) -> str:
+    """'тримається N хв' since the first scan of the current streak."""
+    if not o.get("since"):
+        return ""
+    m = (datetime.now(UTC) - datetime.fromisoformat(o["since"])).total_seconds() / 60.0
+    return f" · тримається {m / 60:.1f} год" if m >= 120 else f" · тримається {m:.0f} хв"
+
+
 def _exec(o: dict) -> str:
     """Badge: how this deal is bought (limit / limit + market / market)."""
     le = o.get("leg_exec") or {}
@@ -224,7 +232,7 @@ def _hedge_rows(opps: list[dict]) -> str:
             f"<td class=l><b>{escape(o['coin'])} {arrow}{c['level']:,.6g}</b><br>"
             f"<a href='{escape(c['url'])}' target=_blank>{escape(c['venue'])}</a> "
             f"<small>{FAMILY_UA.get(c['family'], escape(c['family']))} до {_date(c['window_end'])} · "
-            f"{_exec(o)}</small></td>"
+            f"{_exec(o)}{_alive(o)}</small></td>"
             f"<td>{_f(1 - (o['cost_bet'] / o['n_contracts']), '{:.3f}')}</td>"
             f"<td class=l>{escape(op.get('venue', ''))} {escape(op.get('instrument', ''))}<br>"
             f"<small>IV {_f(o['option_iv'], '{:.0%}')} · σ ставки {_f(o['bet_vol'], '{:.0%}')}</small></td>"
@@ -252,7 +260,7 @@ def _cross_rows(opps: list[dict]) -> str:
         rows.append(_row(
             f"<td class=l><b>{escape(o['coin'])} {arrow}{c['level']:,.6g}</b> "
             f"{'<span class=warn>ризиковий напрям</span>' if risky else '<span class=good>безпечний напрям</span>'}"
-            f"<br><small>до {_date(c['window_end'])} · {_exec(o)}</small></td><td class=l>YES <a href='{escape(c['url'])}' target=_blank>{escape(c['venue'])}</a> "
+            f"<br><small>до {_date(c['window_end'])} · {_exec(o)}{_alive(o)}</small></td><td class=l>YES <a href='{escape(c['url'])}' target=_blank>{escape(c['venue'])}</a> "
             f"{o['cost_bet'] / o['n_contracts']:.3f} + NO <a href='{escape(oc['url'])}' target=_blank>"
             f"{escape(oc['venue'])}</a> {o['cost_option'] / o['n_contracts']:.3f}</td>"
             f"<td>{o['n_contracts']:,.0f}</td><td>{_f(o['capital'], '${:,.0f}')}</td>"
@@ -302,6 +310,10 @@ def render(db) -> str:
             f"{'' if h['ok'] else ' <small>' + escape(h['error'][:60]) + '</small>'}</span>"
             for v, h in health.items())
         spot_s = " · ".join(f"{escape(k)} {v:,.6g}" for k, v in spots.items())
+        lt = storage.lifetimes(db, 3)
+        life = (f"Скільки угоди тримаються (3 дні, {lt['n']} завершених): медіана {lt['median_min']:.0f} хв, "
+                f"лише один скан — {lt['single_share']:.0%}. Якщо медіана менша за 10 хв, вручну встигнути "
+                "важко — дивись «тримається» у рядку." if lt["n"] else "")
         hist = "".join(
             f"<tr><td>{_ts(h['ts'])}</td><td>{h['n'] or 0}</td><td>{_f(h['best'], '{:.0%}')}</td>"
             f"<td>{json.loads(h['stats'] or '{}').get('contracts', '')}</td></tr>"
@@ -312,6 +324,7 @@ def render(db) -> str:
 <p class=muted>Останнє сканування: {_ts(run['ts'])} UTC · контрактів {stats.get('contracts', 0)} ·
 опціонів {stats.get('options', 0)} · пар перевірено {stats.get('pairs_checked', 0)}, оцінено
 {stats.get('pairs_priced', 0)}</p><div>{pills}</div><p class=muted>{spot_s}</p>
+<p class=muted>{life}</p>
 <h2>🛡 Зворотний хедж: NO на торкання + опціон ({len(hedges)})</h2>{_hedge_rows(hedges)}
 <h2>🔀 Крос-майданчик Polymarket ↔ Kalshi ({len(cross)})</h2>{_cross_rows(cross)}
 <h2>📄 Paper-позиції (симуляція, без реальних ордерів)</h2>{_paper_rows(db)}
