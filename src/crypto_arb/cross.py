@@ -13,7 +13,14 @@ from datetime import datetime
 
 from . import fees
 from .config import Config
-from .engine import bet_fee_rate, bet_fee_total, bet_maker_fee_rate, bet_spread_ok, limit_price
+from .engine import (
+    bet_fee_rate,
+    bet_fee_total,
+    bet_maker_fee_rate,
+    bet_spread_ok,
+    limit_price,
+    pick_execution,
+)
 from .models import Contract, ExitRule, Leg, Level, Opportunity
 from .pricing import cost_of
 
@@ -43,15 +50,22 @@ def no_limit(c: Contract) -> float | None:
     return limit_price(c.no_bid, c.no_ask, c.tick)
 
 
+def bet_leg(c: Contract, side: str, f) -> tuple[float | None, object, bool]:
+    """(price, fee fn, is limit) of buying `side`: a limit in a narrow two-sided book, else the ask."""
+    bid, ask = (c.yes_bid, c.yes_ask) if side == "yes" else (c.no_bid, c.no_ask)
+    lim = yes_limit(c) if side == "yes" else no_limit(c)
+    if f is not None and bet_spread_ok(bid, ask, f) and lim is not None:
+        return lim, bet_maker_fee_rate(c), True
+    return ask, bet_fee_rate(c), False
+
+
 def top_profit(yes_c: Contract, no_c: Contract, execution: str = "taker", f=None) -> float | None:
-    if execution == "maker":
-        if f is not None and not (bet_spread_ok(yes_c.yes_bid, yes_c.yes_ask, f)
-                                  and bet_spread_ok(no_c.no_bid, no_c.no_ask, f)):
-            return None
-        ly, ln = yes_limit(yes_c), no_limit(no_c)
-        if ly is None or ln is None:
-            return None
-        return 1.0 - ly - bet_maker_fee_rate(yes_c)(ly) - ln - bet_maker_fee_rate(no_c)(ln)
+    if execution == "maker":   # limits where realistic, market otherwise; or both at market
+        (py, fy, _), (pn, fn, _) = bet_leg(yes_c, "yes", f), bet_leg(no_c, "no", f)
+        tk = top_profit(yes_c, no_c, "taker")
+        mk = None if py is None or pn is None else 1.0 - py - fy(py) - pn - fn(pn)
+        vals = [x for x in (mk, tk) if x is not None]
+        return max(vals) if vals else None
     if yes_c.yes_ask is None or no_c.no_ask is None:
         return None
     py, pn = yes_c.yes_ask, no_c.no_ask
@@ -89,15 +103,13 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
                 now: datetime, execution: str = "taker") -> Opportunity | None:
     """taker: walk both ask books; maker: two resting limits one tick above the bids, sized by the volume
     offered at the best asks (the flow that can fill them)."""
+    leg_exec = None
     if execution == "maker":
         f = cfg.filters
-        if not (bet_spread_ok(yes_c.yes_bid, yes_c.yes_ask, f)
-                and bet_spread_ok(no_c.no_bid, no_c.no_ask, f)):
+        (ly, ffy, y_lim), (ln, ffn, n_lim) = bet_leg(yes_c, "yes", f), bet_leg(no_c, "no", f)
+        if not (y_lim or n_lim) or ly is None or ln is None:
             return None
-        ly, ln = yes_limit(yes_c), no_limit(no_c)
-        if ly is None or ln is None:
-            return None
-        unit = ly + bet_maker_fee_rate(yes_c)(ly) + ln + bet_maker_fee_rate(no_c)(ln)
+        unit = ly + ffy(ly) + ln + ffn(ln)
         if 1.0 - unit < cfg.cross_min_profit:
             return None
         flow = min(yes_asks[0].size if yes_asks else 0.0, no_asks[0].size if no_asks else 0.0)
@@ -105,7 +117,9 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
         if n < 5:
             return None
         cy, wy, cn, wn = n * ly, ly, n * ln, ln
-        fy, fn = fees.bet_fee_maker(yes_c.venue, n, ly), fees.bet_fee_maker(no_c.venue, n, ln)
+        fy = fees.bet_fee_maker(yes_c.venue, n, ly) if y_lim else bet_fee_total(yes_c, n, ly)
+        fn = fees.bet_fee_maker(no_c.venue, n, ln) if n_lim else bet_fee_total(no_c, n, ln)
+        leg_exec = {"bet": "limit" if y_lim else "market", "opt": "limit" if n_lim else "market"}
     else:
         n = walk(yes_asks, no_asks, bet_fee_rate(yes_c), bet_fee_rate(no_c), cfg.cross_min_profit,
                  cfg.filters.max_capital_usd)
@@ -122,9 +136,10 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
     days = max((max(yes_c.window_end, no_c.window_end) - now).total_seconds() / 86400.0, 1e-6)
     notes = ["безпечний напрям: шпилька лише на Binance виграє обидві ноги" if safe else
              "РИЗИК: різні джерела ціни — торкання лише на Binance програє обидві ноги"]
-    if execution == "maker":
-        notes.append(f"лімітні ордери: YES {wy:.3f} і NO {wn:.3f} — виконання не гарантоване, друга нога "
-                     "після виконання першої")
+    if leg_exec:
+        how = {"limit": "ліміт", "market": "маркет"}
+        notes.append(f"YES {wy:.3f} ({how[leg_exec['bet']]}) і NO {wn:.3f} ({how[leg_exec['opt']]}) — ліміт "
+                     "виконується не гарантовано; спершу лімітна нога, маркетна — після її виконання")
     if yes_c.window_end != no_c.window_end:
         notes.append(f"дедлайни різні: {yes_c.window_end:%Y-%m-%d %H:%M} "
                      f"vs {no_c.window_end:%Y-%m-%d %H:%M} UTC")
@@ -137,7 +152,7 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
         exits=[ExitRule("on_resolution", "hold both to settlement", "одна з ніг платить $1")],
         notes=notes,
         book_bet=[[x.price, x.size] for x in yes_asks[:15]],
-        book_opt=[[x.price, x.size] for x in no_asks[:15]], execution=execution,
+        book_opt=[[x.price, x.size] for x in no_asks[:15]], execution=execution, leg_exec=leg_exec,
     )
 
 
@@ -155,10 +170,8 @@ def cross_venue(contracts: list[Contract], venues, cfg: Config, now: datetime) -
                 log.warning("cross book: %s", e)
                 continue
             opp = price_cross(yes_c, no_c, ya, na, cfg, now, cfg.execution)
-            if opp and cfg.execution == "maker":
-                tk = price_cross(yes_c, no_c, ya, na, cfg, now, "taker")
-                opp.taker_ref = tk and {"n": tk.n_contracts, "capital": tk.capital,
-                                        "min_profit": tk.min_profit, "apr": tk.apr}
+            if cfg.execution == "maker":
+                opp = pick_execution(opp, price_cross(yes_c, no_c, ya, na, cfg, now, "taker"), cfg.filters)
             if opp:
                 out.append(opp)
     # relisted Polymarket duplicates of one level: keep the best pair per Kalshi market and direction

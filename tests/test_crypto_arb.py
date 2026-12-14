@@ -633,3 +633,12 @@ def test_long_bets_allow_quarterly_expiry_a_few_days_early():
     assert option_matches(half_year, early, f, NOW)
     month = contract(days=30)
     assert not option_matches(month, option(days=30 - 8), f, NOW)   # short bet: still 3 days at most
+
+
+def test_cross_maker_mixes_limit_and_market_legs():
+    pm = contract(venue="polymarket", yes_bid=0.04, yes_ask=0.05)          # narrow: YES by limit
+    ks = contract(venue="kalshi", yes_bid=0.12, yes_ask=0.20)              # NO .80 / .88: NO at market
+    c = Config(coins={}, venues={}, filters=Filters(max_capital_usd=1e9), execution="maker")
+    opp = price_cross(pm, ks, [Level(0.05, 1000)], [Level(0.88, 1000)], c, NOW, "maker")
+    assert opp.leg_exec == {"bet": "limit", "opt": "market"}
+    assert opp.legs[1].limit_price == 0.88 and opp.legs[0].limit_price == pytest.approx(0.04)
