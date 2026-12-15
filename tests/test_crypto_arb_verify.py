@@ -44,6 +44,22 @@ def test_rules_text_polymarket_live_fixture_matches():
     assert down["lvl"] == "risk" and "Low" in down["text"]
 
 
+def test_rules_text_polymarket_dip_wording():
+    # the yearly "dip to" markets word it differently: "1 minute" (no hyphen), "equal to or lower than"
+    text = ('This market will resolve to "Yes" if any Binance 1 minute candle for Ethereum (ETH/USDT) '
+            "between the creation of this market through 11:59 PM ET on the last day of the year specified "
+            "in the title has a final “Low” price equal to or lower than the price specified in the title.")
+    c = {"venue": "polymarket", "kind": TOUCH_DOWN, "level": 500.0,
+         "title": "Will Ethereum dip to $500 by December 31, 2026?"}
+    assert rules.text_check(c, text)["lvl"] == "ok"
+    assert rules.text_check(dict(c, kind=TOUCH_UP), text)["lvl"] == "risk"
+
+
+def test_rules_infer_source_of_older_plans():
+    c = {"venue": "kalshi", "kind": TOUCH_DOWN, "level": 1.0, "window_end": storage.iso(NOW)}
+    assert "CF Benchmarks" in rules._bet(c, "ETH")["text"]
+
+
 def test_rules_text_kalshi_live_fixture_matches():
     m = fx("kalshi_rules.json")   # "... is ever below $17500.00 ...", CF BRTI trimmed mean
     text = m["rules_primary"] + "\n" + m["rules_secondary"]

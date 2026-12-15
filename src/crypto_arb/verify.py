@@ -100,7 +100,7 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
             agree = won == touched
             out["agree"] = agree
             if not agree:
-                if c.get("source") == "cf_rti_trimmed" and touched and not won:
+                if (c.get("source") or c["venue"]) in ("cf_rti_trimmed", "kalshi") and touched and not won:
                     notes.append("Kalshi рахує обрізане середнє CF: сирий прокол рівня без утримання не "
                                  "зараховується — розбіжність пояснюється правилами.")
                     out["agree"] = None

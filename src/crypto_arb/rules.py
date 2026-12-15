@@ -16,10 +16,10 @@ LEVELS = ("risk", "warn", "info", "ok")
 ICON = {"ok": "✅", "info": "ℹ️", "warn": "⚠️", "risk": "⛔"}
 NEAR_BUFFER = 0.005          # H* closer than 0.5 % to the barrier: the basis alone can eat the hedge
 OPTION_SETTLE = {
-    "deribit": "індекс Deribit (середнє кількох бірж), розрахунок о 08:00 UTC за середнім індексу за 30 хв",
-    "okx": "індекс OKX, розрахунок о 08:00 UTC за середнім індексу",
-    "bybit": "індекс Bybit, розрахунок о 08:00 UTC за середнім індексу за 30 хв",
-    "binance": "індекс Binance, розрахунок о 08:00 UTC за середнім індексу",
+    "deribit": "за індексом Deribit (середнє кількох бірж), розрахунок о 08:00 UTC, середнє індексу за 30 хв",
+    "okx": "за індексом OKX, розрахунок о 08:00 UTC, середнє індексу",
+    "bybit": "за індексом Bybit, розрахунок о 08:00 UTC, середнє індексу за 30 хв",
+    "binance": "за індексом Binance, розрахунок о 08:00 UTC, середнє індексу",
 }
 BET_SOURCE = {
     "binance_usdt_1m": "Binance {coin}/USDT, свічки 1 хв, {hl} — достатньо однієї тіні (wick) на Binance; "
@@ -64,6 +64,21 @@ def _lv(x: float) -> str:
     return f"{x:,.6g}"
 
 
+DEFAULT_SOURCE = {"polymarket": "binance_usdt_1m", "kalshi": "cf_rti_trimmed"}
+SOURCE_NAME = {"binance_usdt_1m": "Binance 1 хв (High/Low)", "cf_rti_trimmed": "CF BRTI (обрізане середнє)",
+               "cf_brti_60s_avg": "CF BRTI (середнє 60 с)"}
+
+
+def _src(c: dict) -> str:
+    """The settlement source of a market (older plans did not store it: inferred from the venue)."""
+    return c.get("source") or DEFAULT_SOURCE.get(c.get("venue", ""), "")
+
+
+def _src_name(c: dict) -> str:
+    s = _src(c)
+    return SOURCE_NAME.get(s, s or "невідоме джерело")
+
+
 def view(d: dict) -> dict:
     """The same fields from a plan or from an opportunity dict."""
     c = d["contract"]
@@ -100,11 +115,11 @@ def text_check(c: dict, text: str | None) -> dict:
     if venue == "polymarket":
         if "binance" not in low:
             miss.append("джерело Binance")
-        if "1-minute" not in low and "1m" not in low:
+        if not re.search(r"\b1[\s-]?(minute|min|m)\b", low):
             miss.append("свічки 1 хв")
         if ("high" if up else "low") not in low:
             miss.append("ціна High" if up else "ціна Low")
-        if not any(w in low for w in (("greater", "above") if up else ("less", "below"))):
+        if not any(w in low for w in (("greater", "above", "higher") if up else ("less", "below", "lower"))):
             miss.append("напрям «не нижче»" if up else "напрям «не вище»")
     elif venue == "kalshi":
         if "cf" not in low and "brti" not in low:
@@ -124,7 +139,7 @@ def text_check(c: dict, text: str | None) -> dict:
 
 def _bet(c: dict, coin: str) -> dict:
     up = c["kind"] != TOUCH_DOWN
-    tpl = BET_SOURCE.get(c.get("source") or "", "джерело розрахунку невідоме — перевір правила")
+    tpl = BET_SOURCE.get(_src(c), "джерело розрахунку невідоме — перевір правила")
     src = tpl.format(coin=coin, hl="ціна High ≥ рівня" if up else "ціна Low ≤ рівня")
     return {"id": "bet_source", "lvl": "info", "title": f"Як розраховується ставка ({c['venue']})",
             "text": f"{'Вгору' if up else 'Вниз'} до {_lv(c['level'])}: {src}."}
@@ -149,7 +164,7 @@ def _window(c: dict, now: datetime) -> list[dict]:
         out.append({"id": "early", "lvl": "info", "title": "Дострокове закриття",
                     "text": "При дотику ринок одразу розраховується як Yes: NO обнуляється в ту ж хвилину, "
                             "опціон треба продати якомога швидше (план рахує продаж за bid)."})
-    elif c.get("source") == "cf_rti_trimmed":
+    elif _src(c) == "cf_rti_trimmed":
         out.append({"id": "early", "lvl": "info", "title": "Дострокове закриття",
                     "text": "Kalshi може закрити ринок раніше, щойно умова виконана; розрахунок — після "
                             "перевірки даних CF Benchmarks."})
@@ -196,8 +211,8 @@ def _cover(v: dict) -> list[dict]:
             + (f" (запас {abs(buf):.2%})." if buf is not None else ".")) if rec else ""
     out.append({"id": "basis", "lvl": "warn" if buf is not None and abs(buf) < NEAR_BUFFER else "info",
                 "title": "Різні джерела ціни (базис)",
-                "text": f"Дотик рахується за {c.get('source') or 'ринком ставки'}, а опціон — за "
-                        f"{OPTION_SETTLE.get(venue, 'індексом біржі опціону')}. Різниця зазвичай 0,05–0,3 %, "
+                "text": f"Дотик рахується за {_src_name(c)}; опціон — "
+                        f"{OPTION_SETTLE.get(venue, 'за індексом біржі опціону')}. Різниця зазвичай 0,05–0,3 %, "
                         f"у різкий рух більше.{tail}"})
     if o.get("settlement") == "inverse":
         out.append({"id": "settle_ccy", "lvl": "warn", "title": "Інверсний опціон",
@@ -225,7 +240,7 @@ def _pair(v: dict) -> list[dict]:
     out = []
     same = c["venue"] == x.get("venue")
     if not same:
-        src = (f"YES {c['venue']}: {c.get('source') or '?'}; NO {x.get('venue')}: {x.get('source') or '?'}. "
+        src = (f"YES {c['venue']}: {_src_name(c)}; NO {x.get('venue')}: {_src_name(x)}. "
                "Дотик може зарахуватись на одному майданчику і не зарахуватись на іншому.")
         if c["venue"] == "polymarket":
             out.append({"id": "two_sources", "lvl": "warn", "title": "Два різні джерела (безпечний напрям)",
@@ -263,8 +278,8 @@ def _digital(v: dict) -> list[dict]:
                 "text": f"Ставка закривається {_when(end)}, опціони — {_when(exp)}"
                         + (" (той самий момент)." if gap <= 60 else f": різниця {gap / 60:.0f} хв.")})
     out.append({"id": "basis", "lvl": "warn", "title": "Різні середні",
-                "text": "Kalshi бере середнє BRTI за 60 с до закриття, опціон — "
-                        f"{OPTION_SETTLE.get(lo.get('venue', ''), 'індекс біржі')}. Біля страйка різниця може "
+                "text": "Kalshi бере середнє BRTI за 60 с до закриття; опціон — "
+                        f"{OPTION_SETTLE.get(lo.get('venue', ''), 'за індексом біржі')}. Біля страйка різниця може "
                         "розвести ноги (у плані запас 1 %)."})
     if sh:
         out.append({"id": "margin", "lvl": "warn", "title": "Продана нога потребує маржі",
