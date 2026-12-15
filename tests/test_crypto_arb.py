@@ -808,12 +808,12 @@ def test_page_enter_button_and_my_deals(tmp_path):
     v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [])}, {o.key: [Level(900.0, 50)]})
     res = scan(cfg(), v, NOW)
     storage.save_run(db, res)
-    assert "Я зайшов" not in render(db)                     # no bot name yet -> no button
+    assert "?start=e_" not in render(db)                    # no bot name yet -> no button
     storage.meta_set(db, "bot_username", "arb_bot")
     deal = res.opportunities[0]
     storage.cache_deals(db, [(deal.anchor, deal.key, plan_of(deal, deal.capital))], NOW)
     html = render(db)
-    assert f"https://t.me/arb_bot?start=e_{deal.anchor}" in html and "Мої угоди" not in html
+    assert f"https://t.me/arb_bot?start=e_{deal.anchor}" in html and "Поки порожньо" in html
     assert "Відстежую" in bot.handle(db, f"/start e_{deal.anchor}", "42", NOW)
     storage.update_position(db, 1, mtm=1.25, now=NOW)
     html = render(db)

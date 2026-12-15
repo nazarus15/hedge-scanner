@@ -596,7 +596,10 @@ def _mine_rows(db) -> str:
             f"<td>{escape(STATUS.get(r['status'], r['status']))}</td>"
             f"<td>{_left(left) if live and left > 0 else '—'}</td>", detail, 8))
     if not rows:
-        return ""
+        return ("<p class=muted>Поки порожньо. Відкрий угоду нижче (▸) і натисни <b>✅ Я зайшов</b> — бот "
+                "почне її вести: оцінка «зараз» кожні 5 хв, сповіщення про торкання і розрахунок, тут — "
+                "план vs факт. Те саме командою <code>/enter d-xxxxxxxx [сума]</code> у бота; "
+                "<code>/my</code> — стан, <code>/exit N</code> — закрити.</p>")
     head = ("<tr><th>#</th><th class=l>Угода</th><th>Зайшов</th><th>Капітал</th><th>План</th>"
             "<th title='поточна оцінка закриття (live) або результат'>Зараз</th><th>Статус</th><th>Строк</th>"
             "<th></th></tr>")
@@ -696,8 +699,7 @@ def render(db) -> str:
         mine = _mine_rows(db)
         nmine = sum(1 for r in storage.my_positions(db) if r["status"] in ("open", "pending"))
         body = (ticker + kpis + bar
-                + (_section("Мої угоди", "ті, де натиснуто «✅ Я зайшов» · оновлюються кожен скан", nmine, mine)
-                   if mine else "")
+                + _section("Мої угоди", "ті, де натиснуто «✅ Я зайшов» · оновлюються кожен скан", nmine, mine)
                 + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges))
                 + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross))
                 + (_section("Драбина рівнів", "один майданчик: легша подія дешевша за важчу", len(ladder),
