@@ -814,10 +814,13 @@ def test_page_enter_button_and_my_deals(tmp_path):
     storage.cache_deals(db, [(deal.anchor, deal.key, plan_of(deal, deal.capital))], NOW)
     html = render(db)
     assert f"https://t.me/arb_bot?start=e_{deal.anchor}" in html and "Поки порожньо" in html
-    assert "Відстежую" in bot.handle(db, f"/start e_{deal.anchor}", "42", NOW)
+    assert "Веду" in bot.handle(db, f"/start e_{deal.anchor}", "42", NOW)[0]
     storage.update_position(db, 1, mtm=1.25, now=NOW)
+    storage.add_mark(db, 1, NOW, 0.5, 60000.0, 0.88, 900.0)
+    storage.add_mark(db, 1, NOW, 1.25, 61000.0, 0.89, 905.0)
     html = render(db)
-    assert "Мої угоди" in html and "$+1.25" in html
+    assert "id=m-1" in html and "+$1.25" in html and "<polyline" in html
+    assert "https://t.me/arb_bot?start=x_1" in html and "start=s_1" in html and "start=a_1" in html
 
 
 def test_page_shows_profit_for_the_term(tmp_path):
@@ -833,3 +836,21 @@ def test_page_shows_profit_for_the_term(tmp_path):
     deal = res.opportunities[0]
     html = render(db)
     assert "За строк" in html and f"{deal.min_profit / deal.capital:.2%}" in html
+
+
+def test_manual_position_gets_marks_and_private_events(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    opp = _opp()
+    paper = PaperExecutor(db, capital=1000)
+    pid = paper.open_manual(plan_of(opp, 1000), opp.key, NOW, "42")
+
+    class R:
+        contracts, options, spots = [], [], {"BTC": 54000.0}
+
+    v = FakeVenues([], [], {}, {}, {opp.contract.market_id: {"closed": True, "yes_won": True,
+                                                             "yes_bid": None}})
+    assert paper.monitor(R, v, NOW + timedelta(days=1)) == []     # not to the public alerts
+    assert paper.manual[0][0] == "42" and "продавай опціон зараз" in paper.manual[0][1]
+    marks = storage.get_marks(db, pid)
+    assert len(marks) == 1 and marks[0]["spot"] == 54000.0
+    assert marks[0]["mtm"] == pytest.approx(storage.get_position(db, pid)["pnl"])

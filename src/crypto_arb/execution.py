@@ -62,9 +62,10 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
     return p
 
 
-def scale_plan(p: dict, capital: float) -> dict:
-    """The same plan for another amount (down only: the books shown held no more)."""
-    s = min(1.0, capital / p["capital"]) if p["capital"] > 0 else 0.0
+def scale_plan(p: dict, capital: float, up: bool = False) -> dict:
+    """The same plan for another amount (down only, unless `up`: the books shown held no more)."""
+    s = capital / p["capital"] if p["capital"] > 0 else 0.0
+    s = s if up else min(1.0, s)
     q = dict(p, scale=p.get("scale", 1.0) * s, n=p["n"] * s, q=p["q"] * s, capital=p["capital"] * s,
              profit_not_touched=p["profit_not_touched"] * s, profit_touched=p["profit_touched"] * s,
              min_profit=p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"])) * s)
@@ -99,7 +100,7 @@ class PaperExecutor:
     def open_manual(self, plan: dict, key: str, now: datetime, chat_id: str | None,  # noqa: PLR0917
                     capital: float | None = None) -> int:
         """The owner says they entered this deal: track it from the prices shown (both legs filled)."""
-        p = scale_plan(plan, capital) if capital else dict(plan)
+        p = scale_plan(plan, capital, up=True) if capital else dict(plan)
         p["filled"] = {"bet": True, "opt": True}
         return storage.insert_position(self.db, key, p, now, "open", source="manual", chat_id=chat_id)
 
@@ -114,6 +115,7 @@ class PaperExecutor:
         for row in storage.open_positions(self.db):
             p = json.loads(row["plan"])
             try:
+                self._px: dict = {}
                 if row["status"] == "pending":
                     ev = self._fill(row, p, contracts, options, venues, now)
                 else:
@@ -121,7 +123,13 @@ class PaperExecutor:
             except Exception as e:  # noqa: BLE001 - one position must not stop the monitor
                 ev = None
                 storage.update_position(self.db, row["id"], event=f"monitor error: {e}"[:200], now=now)
-            if ev and (row["source"] if "source" in row.keys() else "auto") == "manual":
+            manual = (row["source"] if "source" in row.keys() else "auto") == "manual"
+            if manual:
+                now_row = storage.get_position(self.db, row["id"])
+                val = now_row["mtm"] if now_row["status"] in ("open", "pending") else now_row["pnl"]
+                storage.add_mark(self.db, row["id"], now, val, res.spots.get(p["coin"]),
+                                 self._px.get("bet"), self._px.get("opt"))
+            if ev and manual:
                 self.manual.append((row["chat_id"], for_owner(ev)))
             elif ev:
                 events.append(ev)
@@ -201,6 +209,7 @@ class PaperExecutor:
                 oc = contracts.get(p["other"]["key"])
                 if not st["closed"] and oc and st.get("yes_bid") is not None and oc.no_bid is not None:
                     mtm = n * st["yes_bid"] + n * oc.no_bid - cap
+                    self._px = {"bet": st["yes_bid"], "opt": oc.no_bid}
                     storage.update_position(self.db, pid, mtm=mtm, now=now)
                 return None
             other = venues.status(p["other"]["venue"], p["other"]["market_id"])
@@ -234,6 +243,7 @@ class PaperExecutor:
 
         no_bid = 1.0 - st["yes_ask"] if st.get("yes_ask") else 1.0 - (st.get("yes_bid") or 0.0) - 0.01
         mtm = n * no_bid + q * bid - cap
+        self._px = {"bet": no_bid, "opt": bid}
         storage.update_position(self.db, pid, mtm=mtm, now=now)
         lvl = p["contract"]["level"]
         seen = {e["event"] for e in json.loads(row["events"] or "[]")}
@@ -272,5 +282,6 @@ class PaperExecutor:
             return None
         bet_bid = st["yes_bid"] if side == "YES" else 1.0 - (st.get("yes_ask") or st["yes_bid"] + 0.01)
         mtm = n * bet_bid + q * (ol.bid - os_.ask) - cap
+        self._px = {"bet": bet_bid, "opt": ol.bid - os_.ask}
         storage.update_position(self.db, pid, mtm=mtm, now=now)
         return None

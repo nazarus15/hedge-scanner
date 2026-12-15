@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import storage
+from . import storage, tracking
 from .channel import safe_cross
 from .models import option_url
 
@@ -73,7 +73,19 @@ background:var(--panel2);color:var(--mute);border:1px solid var(--line);margin-l
 .apr{font-weight:600}
 .empty{padding:18px;color:var(--mute);text-align:center}
 .steps{margin:0 0 12px;padding-left:18px}.steps li{margin:2px 0}
-a.cp.go{margin-left:6px;text-decoration:none;color:var(--good);border-color:var(--good)}
+.btn{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600;padding:9px 16px;margin:0 8px 8px 0;
+border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);text-decoration:none;cursor:pointer}
+.btn:hover{border-color:var(--acc)}.btn.go{color:#06140c;background:var(--good);border-color:var(--good);font-size:15px}
+.btn.bad{color:var(--bad);border-color:rgba(255,92,92,.45)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+.card .ch{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.big{font-size:18px}
+.kvs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0}
+.kv .l{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.kv .v{font-size:20px;font-weight:600;font-family:'JetBrains Mono',monospace}
+.prog{display:inline-block;width:70px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle}
+.prog i{display:block;height:100%;border-radius:3px;background:var(--acc)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.spark{width:100%;height:90px}
+@media(max-width:800px){.kvs{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
 .cp{font:inherit;font-size:12px;cursor:pointer;background:var(--panel2);color:var(--fg);border:1px solid var(--line);
 border-radius:6px;padding:3px 10px;margin-bottom:10px}
 .books{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
@@ -387,7 +399,7 @@ def _enter(anchor: str) -> str:
     """'I entered' button: opens the bot, which then tracks this deal as the owner's position."""
     if not ENTER or not anchor:
         return ""
-    return (f"<a class='cp go' href='{escape(ENTER + anchor, quote=True)}' target=_blank rel=noopener "
+    return (f"<a class='btn go' href='{escape(ENTER + anchor, quote=True)}' target=_blank rel=noopener "
             "title='Відкриє бота: він відстежуватиме цю угоду як твою'>✅ Я зайшов</a>")
 
 
@@ -569,41 +581,92 @@ def _paper_rows(db) -> str:
     return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>" if rows else "<p class=muted>Ще немає.</p>"
 
 
-STATUS = {"open": "відкрита", "pending": "очікує", "closed_manual": "закрита вручну", "settled": "розрахована",
-          "cancelled": "скасована"}
+def _btn(href: str | None, text: str, cls: str = "") -> str:
+    if not href:
+        return ""
+    return f"<a class='btn {cls}' href='{escape(href, quote=True)}' target=_blank rel=noopener>{text}</a>"
+
+
+def _usd(x: float | None) -> str:
+    return "—" if x is None else f"{'+' if x >= 0 else '−'}${abs(x):,.2f}"
+
+
+def _kv(label: str, value: str, sub: str = "", cls: str = "") -> str:
+    return (f"<div class=kv><div class=l>{label}</div><div class='v {cls}'>{value}</div>"
+            + (f"<div class=sub>{sub}</div>" if sub else "") + "</div>")
+
+
+def _mine_card(r, marks: list, now: datetime) -> str:
+    st = tracking.stats(r, marks, now)
+    p, pid = st["plan"], r["id"]
+    base = ENTER[: -len("e_")] if ENTER else None
+    name = f"{escape(p['coin'])} {_arrow(p['contract'])}{p['contract']['level']:,.6g}"
+    deal = f"<a href='#{escape(p['anchor'])}'>угода на сайті</a> · " if p.get("anchor") else ""
+    venue = _v(p["contract"]["venue"])
+    val, cap = st["value"], st["capital"]
+    pill = "good" if st["live"] else ("good" if (val or 0) > 0 else "bad" if (val or 0) < 0 else "")
+    kvs = (_kv("Капітал", f"${cap:,.2f}", f"зайшов {_ts(r['opened'])}")
+           + _kv("План", _usd(st["plan_min"]), f"{st['plan_pct']:.2%} за строк", "good")
+           + _kv("Зараз" if st["live"] else "Результат", _usd(val),
+                 "—" if st["value_pct"] is None else f"{st['value_pct']:+.2%} капіталу", _cls(val))
+           + _kv("Від плану", "—" if st["of_plan"] is None else f"{st['of_plan']:.0%}",
+                 f"найкраще {_usd(st['best'])} · найгірше {_usd(st['worst'])}" if st["best"] is not None else "")
+           + _kv("Строк", f"{st['left_days']:.1f} дн" if st["live"] else "—",
+                 f"<span class=prog><i style='width:{st['elapsed']:.0%}'></i></span>"
+                 f" {st['held_days']:.1f} дн у угоді"))
+    level = ""
+    if st["spot"]:
+        warn = "bad" if st["dist"] is not None and st["dist"] < 0.02 else ""
+        level = (f"<p>{escape(p['coin'])} зараз <b>{st['spot']:,.6g}</b> · рівень {st['level']:,.6g} · "
+                 f"до торкання <b class={warn}>{st['dist']:.1%}</b>"
+                 + (f" · H* {st['recovery']:,.6g}" if st["recovery"] else "") + "</p>")
+    legs = "".join(
+        f"<tr><td class=l>{escape(lg['name'])}</td><td>{lg['qty']:,.4g}</td><td>{lg['entry']:,.4g}</td>"
+        f"<td>{_f(lg['now'], '{:,.4g}')}</td>"
+        f"<td class={_cls(lg['change'])}>{_usd(lg['change'])}</td></tr>" for lg in st["legs"])
+    legs = ("<table class=plan><tr><th class=l>Нога</th><th>К-сть</th><th>Вхід</th><th>Зараз</th><th>Зміна</th>"
+            f"</tr>{legs}</table>")
+    chart = tracking.spark(st["path"], 520, 90)
+    chart = (f"<div class=chart>{chart}<div class=sub>оцінка закриття за кожен скан, $ · пунктир — нуль</div></div>"
+             if chart else "<p class=muted>Графік з'явиться після кількох сканів.</p>")
+    events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in reversed(st["events"]))
+    buttons = ""
+    if base:
+        buttons = (_btn(f"{base}s_{pid}", "📊 Статистика в боті")
+                   + (_btn(f"{base}a_{pid}", "✏️ Змінити суму") + _btn(f"{base}x_{pid}", "✖ Закрити", "bad")
+                      if st["live"] else ""))
+    return (f"<div class=card id=m-{pid}><div class=ch><div><b class=big>#{pid} {name}</b> "
+            f"<span class='pill {pill}'>{escape(st['status_ua'])}</span>"
+            f"<div class=sub>{deal}{escape(p['strategy'])} · {venue} · до {_ts(p['contract']['window_end'])}</div>"
+            f"</div><div class=acts>{buttons}</div></div>"
+            f"<div class=kvs>{kvs}</div>{level}<div class=two><div>{chart}</div><div>{legs}</div></div>"
+            + _more(f"Історія і план <span class=dim>{len(st['events'])}</span>",
+                    (f"<ul>{events}</ul>" if events else "<p class=muted>Подій ще немає.</p>") + _plan(p))
+            + "</div>")
 
 
 def _mine_rows(db) -> str:
-    """The owner's own positions ("I entered"): plan vs now, events under each."""
-    rows = []
+    """The owner's own positions ("I entered"): totals, then a card per position with stats and buttons."""
     now = datetime.now(UTC)
-    for r in storage.my_positions(db):
-        p = json.loads(r["plan"])
-        live = r["status"] in ("open", "pending")
-        val = r["mtm"] if live else r["pnl"]
-        plan = p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"]))
-        left = (datetime.fromisoformat(p["contract"]["window_end"]) - now).total_seconds() / 86400
-        events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in json.loads(r["events"] or "[]"))
-        detail = _plan(p) + (f"<ul>{events}</ul>" if events else "<p class=muted>Подій ще немає.</p>")
-        name = f"{escape(p['coin'])} {_arrow(p['contract'])}{p['contract']['level']:,.6g}"
-        link = f"<a href='#{escape(p['anchor'])}'>{name}</a>" if p.get("anchor") else name
-        rows.append(_row(
-            f"<td>#{r['id']}</td><td class=l>{link}<div class=sub>{escape(p['strategy'])}</div></td>"
-            f"<td>{_ts(r['opened'])}</td><td>{_f(p['capital'], '${:,.0f}')}</td>"
-            f"<td class=good>{_money(plan)}<div class=sub>{plan / p['capital']:.2%}</div></td>"
-            f"<td class={_cls(val)}><b>{_f(val, '${:+,.2f}')}</b>"
-            f"<div class=sub>{_f(val / p['capital'] if val is not None else None, '{:+.2%}')}</div></td>"
-            f"<td>{escape(STATUS.get(r['status'], r['status']))}</td>"
-            f"<td>{_left(left) if live and left > 0 else '—'}</td>", detail, 8))
+    rows = storage.my_positions(db)
     if not rows:
         return ("<p class=muted>Поки порожньо. Відкрий угоду нижче (▸) і натисни <b>✅ Я зайшов</b> — бот "
-                "почне її вести: оцінка «зараз» кожні 5 хв, сповіщення про торкання і розрахунок, тут — "
-                "план vs факт. Те саме командою <code>/enter d-xxxxxxxx [сума]</code> у бота; "
-                "<code>/my</code> — стан, <code>/exit N</code> — закрити.</p>")
-    head = ("<tr><th>#</th><th class=l>Угода</th><th>Зайшов</th><th>Капітал</th><th>План</th>"
-            "<th title='поточна оцінка закриття (live) або результат'>Зараз</th><th>Статус</th><th>Строк</th>"
-            "<th></th></tr>")
-    return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>"
+                "почне її вести: оцінка «зараз» кожні 5 хв, графік, ноги, сповіщення про торкання і розрахунок. "
+                "Керування — кнопками тут і в боті.</p>")
+    t = tracking.summary(rows, now)
+    kpis = (f"<div class=kpis><div class=kpi><div class=l>Відкрито</div><div class=v>{t['open']}</div></div>"
+            f"<div class=kpi><div class=l>Вкладено</div><div class=v>${t['capital']:,.0f}</div></div>"
+            f"<div class=kpi><div class=l>Зараз / план</div><div class='v {_cls(t['now'])}'>{_usd(t['now'])}"
+            f"<small class=muted> / {_usd(t['plan'])}</small></div></div>"
+            + (f"<div class=kpi><div class=l>Закрито</div><div class='v {_cls(t['realized'])}'>"
+               f"{_usd(t['realized'])}<small class=muted> · {t['wins']}/{t['closed']} у плюсі</small></div></div>"
+               if t["closed"] else "<div class=kpi><div class=l>Закрито</div><div class=v>—</div></div>")
+            + "</div>")
+    live = [r for r in rows if r["status"] in tracking.LIVE]
+    done = [r for r in rows if r["status"] not in tracking.LIVE]
+    cards = "".join(_mine_card(r, storage.get_marks(db, r["id"]), now) for r in live)
+    old = "".join(_mine_card(r, storage.get_marks(db, r["id"]), now) for r in done[:20])
+    return kpis + cards + (_more(f"Закриті <span class=dim>{len(done)}</span>", old) if done else "")
 
 
 def _ago(ts: str) -> str:
@@ -697,7 +760,7 @@ def render(db) -> str:
                 f"</tr>{src_rows}</table></div><h4>Останні сканування</h4><div class=tbl><table><tr>"
                 f"<th class=l>Час</th><th>Угод</th><th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>")
         mine = _mine_rows(db)
-        nmine = sum(1 for r in storage.my_positions(db) if r["status"] in ("open", "pending"))
+        nmine = sum(1 for r in storage.my_positions(db) if r["status"] in tracking.LIVE)
         body = (ticker + kpis + bar
                 + _section("Мої угоди", "ті, де натиснуто «✅ Я зайшов» · оновлюються кожен скан", nmine, mine)
                 + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges))

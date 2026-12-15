@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS paper_positions (
   plan TEXT NOT NULL, closed TEXT, pnl REAL, mtm REAL, events TEXT DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS deals (anchor TEXT PRIMARY KEY, ts TEXT NOT NULL, key TEXT, plan TEXT NOT NULL);
+-- the owner's positions, every scan: value now, spot, the price of each leg (for the chart and stats)
+CREATE TABLE IF NOT EXISTS marks (pid INTEGER NOT NULL, ts TEXT NOT NULL, mtm REAL, spot REAL,
+  bet REAL, opt REAL);
+CREATE INDEX IF NOT EXISTS marks_pid ON marks(pid);
 """
 # columns added after the first release (sqlite has no ADD COLUMN IF NOT EXISTS)
 MIGRATIONS = [("paper_positions", "source", "TEXT DEFAULT 'auto'"),   # auto | manual (the owner entered it)
@@ -108,6 +112,8 @@ def prune(db: sqlite3.Connection, keep_days: float = 14.0) -> None:
         st = json.loads(r["stats"] or "{}")
         st.pop("vol_gaps", None)
         db.execute("UPDATE runs SET stats = ? WHERE id = ?", (dumps(st), r["id"]))
+    db.execute("DELETE FROM marks WHERE ts < ? AND rowid NOT IN (SELECT MIN(rowid) FROM marks "
+               "GROUP BY pid, substr(ts, 1, 13))", (iso(datetime.now(UTC) - timedelta(days=2)),))
     db.commit()
     db.execute("VACUUM")
 
@@ -210,6 +216,22 @@ def my_positions(db: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
 
 def get_position(db: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
     return db.execute("SELECT * FROM paper_positions WHERE id = ?", (pid,)).fetchone()
+
+
+def add_mark(db: sqlite3.Connection, pid: int, now: datetime, mtm: float | None, spot: float | None,  # noqa: PLR0917
+             bet: float | None = None, opt: float | None = None) -> None:
+    db.execute("INSERT INTO marks(pid, ts, mtm, spot, bet, opt) VALUES (?,?,?,?,?,?)",
+               (pid, iso(now), mtm, spot, bet, opt))
+    db.commit()
+
+
+def get_marks(db: sqlite3.Connection, pid: int) -> list[sqlite3.Row]:
+    return db.execute("SELECT * FROM marks WHERE pid = ? ORDER BY ts", (pid,)).fetchall()
+
+
+def rescale_position(db: sqlite3.Connection, pid: int, plan: dict, now: datetime, note: str) -> None:
+    update_plan(db, pid, plan)
+    update_position(db, pid, event=note, now=now)
 
 
 def open_positions(db: sqlite3.Connection) -> list[sqlite3.Row]:
