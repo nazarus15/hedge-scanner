@@ -9,7 +9,7 @@ from html import escape, unescape
 
 from hedge_scanner.notify import send_telegram
 
-from . import storage
+from . import scenarios, storage
 from .config import Config
 from .models import TOUCH_DOWN, Opportunity, option_url
 
@@ -115,6 +115,9 @@ def format_opportunity(o: Opportunity, enter: str | None = None) -> str:
     lines = [title(o),
              f"<b>{_money(o.min_profit)}</b> гарантовано · {_rate(o)}", ""]
     lines += [f"{i}. {s}" for i, s in enumerate(steps(o), 1)]
+    scen = scenarios.text(o.to_dict())
+    if scen:
+        lines += ["", "<b>Сценарії закриття</b>"] + scen
     warn = warnings(o)
     if warn:
         lines += [""] + [f"⚠️ {w}" for w in warn]

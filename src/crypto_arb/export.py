@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import nav, rules, storage, tracking
+from . import nav, rules, scenarios, storage, tracking
 from .channel import safe_cross
 from .models import option_url
 
@@ -102,6 +102,9 @@ details.more>summary::before{content:"▸";color:var(--dim)}details.more[open]>s
 details.more>div{padding:0 14px 14px}
 .foot{color:var(--dim);font-size:12px;margin-top:28px}
 a.home{color:inherit;text-decoration:none}
+.scen{margin:10px 0 4px}.scen table{width:100%;max-width:720px;border-collapse:collapse;font-size:13px;margin-top:6px}
+.scen td{padding:6px;border-top:1px solid var(--line);vertical-align:top;text-align:left}.scen .pos{color:var(--good)}.scen .neg{color:var(--bad)}.scen td:first-child{width:22px}
+.scen td.num{text-align:right !important;white-space:nowrap;font-weight:600}.scen .muted{font-size:12px}
 ul.checks{list-style:none;padding:0;margin:6px 0 12px;display:grid;gap:6px}
 ul.checks li{padding:8px 10px;border-radius:8px;background:var(--panel2);font-size:13px;
 line-height:1.45;border-left:3px solid var(--dim)}
@@ -396,7 +399,7 @@ def _trow(o: dict, cells: str, steps: list[str], detail: str, ncols: int) -> str
             f"data-plan='{escape(head + chr(10) + unescape(plain), quote=True)}' onclick='tg(this,event)'>"
             f"{cells}<td class=tg>▸</td></tr>"
             f"<tr class=det hidden><td colspan={ncols + 1}><ol class=steps>{lis}</ol>"
-            f"<button class=cp onclick='cp(this)'>Копіювати план</button>{_enter(anchor)}{_conditions(o)}{detail}"
+            f"<button class=cp onclick='cp(this)'>Копіювати план</button>{_enter(anchor)}{scenarios.html(o)}{_conditions(o)}{detail}"
             "</td></tr>")
 
 

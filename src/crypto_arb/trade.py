@@ -14,7 +14,7 @@ import json
 from datetime import UTC, datetime
 from html import escape
 
-from . import nav, rules, storage, tracking
+from . import nav, rules, scenarios, storage, tracking
 from .models import option_url
 
 REPO = "nazarus15/hedge-scanner"
@@ -112,13 +112,22 @@ def checks(db, now: datetime | None = None) -> dict:
     for r in db.execute("SELECT anchor, plan FROM deals").fetchall():
         p = json.loads(r["plan"])
         if datetime.fromisoformat(p["contract"]["window_end"]) > now:
-            out[r["anchor"]] = {"checks": rules.check(p, None, spots.get(p["coin"]), now)}
+            out[r["anchor"]] = {"checks": rules.check(p, None, spots.get(p["coin"]), now),
+                                "scen": _scen(p)}
     for r in storage.my_positions(db, 500):
         p = json.loads(r["plan"])
         live = r["status"] in tracking.LIVE
         out[f"p{r['id']}"] = {"checks": rules.check(p, None, spots.get(p["coin"]) if live else None, now),
-                              "verify": json.loads(r["verify"]) if r["verify"] else None}
+                              "verify": json.loads(r["verify"]) if r["verify"] else None, "scen": _scen(p)}
     return out
+
+
+def _scen(p: dict) -> dict | None:
+    """Settlement scenarios of the plan at its capital (the page scales them by the amount entered)."""
+    try:
+        return {"cap": p["capital"], "rows": scenarios.of(p)}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def write(db, out_dir, now: datetime | None = None) -> None:
@@ -140,6 +149,9 @@ a.home{color:inherit;text-decoration:none}.set{cursor:pointer;font:inherit}
 .grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);gap:16px;align-items:start}
 @media(max-width:980px){.grid{grid-template-columns:1fr}}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:16px}
+table.scen{width:100%;border-collapse:collapse;font-size:13px}table.scen td{padding:7px 6px;border-top:1px solid var(--line);vertical-align:top}
+table.scen tr:first-child td{border-top:0}table.scen td:first-child{width:22px}table.scen td.num{text-align:right;white-space:nowrap;font-weight:600}
+table.scen .pos{color:var(--good)}table.scen .neg{color:var(--bad)}
 .panel h3{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute)}
 .kvs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .kvs.k4{grid-template-columns:repeat(4,minmax(0,1fr))}.kvs.k6{grid-template-columns:repeat(6,minmax(0,1fr))}
@@ -302,8 +314,10 @@ $('#app').innerHTML=(v==='d'?viewDeal(decodeURIComponent(id)):v==='p'?viewPos(de
 const ICO={ok:'✅',info:'ℹ️',warn:'⚠️',risk:'⛔'};let CH=null;
 function cond(k){if(!CH)return`<div class=panel><p class=note>Завантажую перевірку умов…</p></div>`;const c=CH[k];if(!c)return'';let h='';const v=c.verify;
 if(v)h+=`<div class=panel><h3>Перевірка розрахунку · ${esc(v.verdict)}</h3><ul class=checks>${(v.lines||[]).map(x=>`<li>${esc(x)}</li>`).join('')}${(v.notes||[]).map(x=>`<li class=warn>${esc(x)}</li>`).join('')}</ul><p class=note>Перевірено ${dt(v.ts)}</p></div>`;
+if(c.scen&&c.scen.rows.length)h+=`<div class=panel><h3>Сценарії закриття · на $${c.scen.cap.toFixed(0)}</h3><table class=scen>${c.scen.rows.map(x=>`<tr><td>${x.icon}</td><td>${esc(x.name)}<div class=note>${esc(x.note)}</div></td><td class="num ${x.pnl>0?'pos':x.pnl<0?'neg':''}">${sgn(x.pnl)}${x.hi!=null?' … '+sgn(x.hi):''}</td></tr>`).join('')}</table><p class=note>Сума пропорційна вкладеному капіталу.</p></div>`;
 const n={risk:0,warn:0};c.checks.forEach(x=>{if(x.lvl in n)n[x.lvl]++});
 return h+`<div class=panel><h3>Умови і правила · ${n.risk} ризиків, ${n.warn} застережень</h3><ul class=checks>${c.checks.map(x=>`<li class=${x.lvl}><b>${ICO[x.lvl]} ${esc(x.title)}</b> ${esc(x.text)}</li>`).join('')}</ul></div>`}
+function sgn(x){if(Math.abs(x)<.005)return'$0.00';return(x<0?'−$':'+$')+Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
 async function loadChecks(){try{const r=await fetch('checks.json?t='+Date.now(),{cache:'no-store'});if(r.ok){CH=await r.json();render.done=false;render()}}catch(e){CH={}}}
 async function refresh(){try{const r=await fetch('trade.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return;const n=await r.json();if(n.generated===D.generated)return;
 const m={};(n.applied||[]).forEach(a=>m[a.id]=a);queue().forEach(a=>{if(m[a.id])toast((m[a.id].ok?'✅ ':'⚠️ ')+esc(m[a.id].result),8000)});saveQ(queue().filter(a=>!m[a.id]&&Date.now()-new Date(a.ts)<864e5));
