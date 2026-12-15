@@ -44,6 +44,9 @@ class Config:
     alert_repeat_hours: float = 12.0
     paper_auto_open: bool = True
     paper_capital: float = 1000.0
+    sim_auto_open: bool = True         # open every profitable deal with a near deadline as a simulation
+    sim_max_days: float = 7.0          # ... whose bet window ends within this many days
+    sim_capital: float = 0.0           # size of each simulated deal; 0 = the whole signal
     channel_id: str | None = None      # Telegram channel (@name or -100...); else env / auto-discovery
     channel_digest_min: float = 60.0   # digest of all openable deals every N minutes
     channel_new_window_min: float = 120.0  # a deal is "new" if not seen during the last N minutes
@@ -69,6 +72,9 @@ def load(path: str | Path = DEFAULT_CONFIG) -> Config:
         alert_repeat_hours=float(al.get("repeat_hours", 12.0)),
         paper_auto_open=bool(pa.get("auto_open", True)),
         paper_capital=float(pa.get("capital_usd", 1000.0)),
+        sim_auto_open=bool((raw.get("sim") or {}).get("auto_open", True)),
+        sim_max_days=float((raw.get("sim") or {}).get("max_days", 7)),
+        sim_capital=float((raw.get("sim") or {}).get("capital_usd", 0)),
         execution=str(raw.get("execution", "maker")),
         channel_id=(raw.get("channel") or {}).get("id"),
         channel_digest_min=float((raw.get("channel") or {}).get("digest_every_min", 60)),

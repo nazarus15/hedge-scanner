@@ -1,0 +1,11 @@
+{
+ "ticker": "KXBTCMINMON-BTC-26DEC31-1750000",
+ "title": "Will BTC trimmed mean be below $17500.00 by 11:59 PM ET on Dec 31, 2026?",
+ "rules_primary": "If the price of BTC after issuance and through 11:59 PM ET on Dec 31, 2026 is ever below $17500.00, then the market resolves to Yes.",
+ "rules_secondary": "At each minute throughout the market duration, a settlement value is calculated using every minute-by-minute CF BRTI price for BTC. For each of these individual minute-by-minute checks, the top 20% and bottom 20% of the cumulative dataset are removed before calculating the average of the remaining values. If the trimmed mean associated with any single minute during the period is below the threshold, the market resolves to Yes. This methodology reduces the impact of extreme price spikes or drops. The measurement period runs from when the market is issued until the specified end time. If CF Benchmarks data is unavailable or incomplete at the expiration time, affected strikes resolve to No. For cryptocurrencies with multiple versions, the Exchange will specify which version or ticker is being tracked.",
+ "open_time": "2026-12-04T18:40:00Z",
+ "close_time": "2027-01-01T04:59:59Z",
+ "strike_type": "less",
+ "cap_strike": 17500,
+ "can_close_early": true
+}

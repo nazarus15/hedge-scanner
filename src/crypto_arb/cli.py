@@ -64,6 +64,14 @@ def cmd_scan(a) -> int:
 
     deals = openable(res)          # the set the page and the channel show (no risky cross direction)
     storage.cache_deals(db, [(o.anchor, o.key, plan_of(o, o.capital)) for o in deals], now)
+    used = [x for o in res.opportunities + res.cross + res.digital + res.ladder
+            for x in (o.contract, o.other_contract) if x is not None]
+    storage.save_rules(db, {c.key: c.rules for c in used}, now)
+    if cfg.sim_auto_open:
+        from . import sim
+
+        opened = sim.open_all(db, deals, now, cfg.sim_max_days, cfg.sim_capital)
+        print(f"sim: opened {len(opened)} (deals ending within {cfg.sim_max_days:g} days)")
     tg = None
     if a.notify or a.channel:
         from . import bot, channel
@@ -75,6 +83,16 @@ def cmd_scan(a) -> int:
             print(f"::warning::bot: {e}")
     events = paper.monitor(res, venues, now)
     send_events(events, **kw)
+    for ev in paper.sim:
+        print(f"sim: {ev}")
+    try:
+        from . import verify
+        from .collectors.settle import Sources
+
+        for line in verify.run(db, Sources(venues.http, venues), now):
+            print(f"verify {line}")
+    except Exception as e:  # noqa: BLE001 - the check must not lose the scan
+        print(f"::warning::verify: {e}")
     if tg is not None:
         try:
             bot.notify(db, tg, paper.manual, now)

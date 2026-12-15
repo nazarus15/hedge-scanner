@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import storage, tracking
+from . import rules, storage, tracking
 from .channel import safe_cross
 from .models import option_url
 
@@ -101,6 +101,13 @@ details.more>summary::-webkit-details-marker{display:none}
 details.more>summary::before{content:"▸";color:var(--dim)}details.more[open]>summary::before{content:"▾"}
 details.more>div{padding:0 14px 14px}
 .foot{color:var(--dim);font-size:12px;margin-top:28px}
+a.home{color:inherit;text-decoration:none}
+ul.checks{list-style:none;padding:0;margin:6px 0 12px;display:grid;gap:6px}
+ul.checks li{padding:8px 10px;border-radius:8px;background:var(--panel2);font-size:13px;
+line-height:1.45;border-left:3px solid var(--dim)}
+ul.checks li.ok{border-left-color:var(--good)}ul.checks li.warn{border-left-color:var(--warn)}
+ul.checks li.risk{border-left-color:var(--bad)}ul.checks li.info{border-left-color:var(--acc,var(--dim))}
+details.cond>summary{cursor:pointer;font-weight:600;margin:10px 0 4px}
 @media (max-width:760px){main{padding:14px 10px 40px}.kpis{grid-template-columns:repeat(2,1fr)}
 td,th{padding:7px 8px}.hide-s{display:none}.kpi .v{font-size:18px}.kpi{padding:10px}h1{font-size:16px}}
 """
@@ -389,7 +396,25 @@ def _trow(o: dict, cells: str, steps: list[str], detail: str, ncols: int) -> str
             f"data-plan='{escape(head + chr(10) + unescape(plain), quote=True)}' onclick='tg(this,event)'>"
             f"{cells}<td class=tg>▸</td></tr>"
             f"<tr class=det hidden><td colspan={ncols + 1}><ol class=steps>{lis}</ol>"
-            f"<button class=cp onclick='cp(this)'>Копіювати план</button>{_enter(anchor)}{detail}</td></tr>")
+            f"<button class=cp onclick='cp(this)'>Копіювати план</button>{_enter(anchor)}{_conditions(o)}{detail}"
+            "</td></tr>")
+
+
+_CTX: dict = {"rules": {}, "spots": {}}      # set by render(): rules texts by contract key, spots
+
+
+def _conditions(o: dict) -> str:
+    """The deal's conditions, checked rule by rule (rules.py)."""
+    try:
+        oc = o.get("other_contract") or {}
+        checks = rules.check(o, _CTX["rules"].get(f"{o['contract']['venue']}:{o['contract']['market_id']}"),
+                             _CTX["spots"].get(o["coin"]),
+                             other_text=_CTX["rules"].get(f"{oc.get('venue')}:{oc.get('market_id')}") if oc else None)
+    except Exception:  # noqa: BLE001 - an old or partial record: no block
+        return ""
+    sm = rules.summary(checks)
+    return (f"<details class=cond><summary>{sm['icon']} Умови і правила: {sm['risk']} ризиків, {sm['warn']} "
+            f"застережень із {sm['n']} перевірок</summary>{rules.html(checks)}</details>")
 
 
 def _enter(anchor: str) -> str:
@@ -715,6 +740,7 @@ def render(db) -> str:
         health = json.loads(run["health"] or "{}")
         stats = json.loads(run["stats"] or "{}")
         spots = json.loads(run["spots"] or "{}")
+        _CTX.update(rules=storage.get_rules(db), spots=spots)
         head = _status(run, health)
         best = max(deals, key=lambda o: o["min_profit"], default=None)
         best_apr = max((o["apr"] for o in deals if o["days"] >= 2), default=None)
@@ -770,7 +796,7 @@ def render(db) -> str:
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Crypto arb · ставки ↔ опціони</title>
 {FONTS}<style>{CSS}</style><script>{JS}</script></head><body><main>
-<header><h1>Crypto arb <span>· ставки ↔ опціони</span></h1><div class=chips>{head}<a class='btn go' href="trade.html" style="margin:0">Мої угоди →</a></div></header>
+<header><h1>Crypto arb <span>· ставки ↔ опціони</span></h1><div class=chips>{head}<a class='btn' href="sim.html" style="margin:0">Симуляція ≤7 дн →</a><a class='btn go' href="trade.html" style="margin:0">Мої угоди →</a></div></header>
 {body}
 <p class=foot>Згенеровано {now} UTC. Скринінг, не торговий сигнал. Рішення і виконання — вручну.
 <a href="../">Турнірний сканер →</a></p>
@@ -778,10 +804,12 @@ def render(db) -> str:
 
 
 def export(db, out: str | Path) -> Path:
+    from . import sim  # noqa: PLC0415
     from .trade import write  # noqa: PLC0415
 
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(db), encoding="utf-8")
     write(db, out.parent)
+    sim.write(db, out.parent)
     return out

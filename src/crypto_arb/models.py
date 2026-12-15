@@ -45,6 +45,7 @@ class Contract:
     liquidity: float | None = None
     volume_24h_usd: float | None = None   # traded in the last 24 h, USD (Kalshi: contracts x mid price)
     tick: float = 0.01                 # price step of a limit order ($ per contract)
+    rules: str = ""                    # the venue's resolution text (kept out of stored opportunities)
 
     @property
     def no_ask(self) -> float | None:
@@ -187,6 +188,9 @@ class Opportunity:
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        for k in ("contract", "other_contract"):      # rules text lives in the `rules` table, not per run
+            if d.get(k):
+                d[k].pop("rules", None)
         d.update(capital=self.capital, min_profit=self.min_profit, apr=self.apr, key=self.key,
                  anchor=self.anchor)
         return d

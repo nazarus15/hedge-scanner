@@ -14,7 +14,7 @@ import json
 from datetime import UTC, datetime
 from html import escape
 
-from . import storage, tracking
+from . import rules, storage, tracking
 from .models import option_url
 
 REPO = "nazarus15/hedge-scanner"
@@ -102,9 +102,29 @@ def page(d: dict) -> str:
 <script id=data type=application/json>{blob}</script><script>{TRADE_JS}</script></body></html>"""
 
 
+def checks(db, now: datetime | None = None) -> dict:
+    """{anchor: {'checks'}, 'p<id>': {'checks', 'verify'}}: the conditions of every deal of the window and
+    of the owner's positions, and how each closed position settled (read by the page when opened)."""
+    now = now or datetime.now(UTC)
+    run = storage.last_run(db)
+    spots = json.loads(run["spots"] or "{}") if run else {}
+    out = {}
+    for r in db.execute("SELECT anchor, plan FROM deals").fetchall():
+        p = json.loads(r["plan"])
+        if datetime.fromisoformat(p["contract"]["window_end"]) > now:
+            out[r["anchor"]] = {"checks": rules.check(p, None, spots.get(p["coin"]), now)}
+    for r in storage.my_positions(db, 500):
+        p = json.loads(r["plan"])
+        live = r["status"] in tracking.LIVE
+        out[f"p{r['id']}"] = {"checks": rules.check(p, None, spots.get(p["coin"]) if live else None, now),
+                              "verify": json.loads(r["verify"]) if r["verify"] else None}
+    return out
+
+
 def write(db, out_dir, now: datetime | None = None) -> None:
     d = data(db, now)
     (out_dir / "trade.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    (out_dir / "checks.json").write_text(json.dumps(checks(db, now), ensure_ascii=False), encoding="utf-8")
     (out_dir / "trade.html").write_text(page(d), encoding="utf-8")
 
 
@@ -277,9 +297,16 @@ function doPrices(){const p=window._p;act({kind:'prices',...ref(p),bet:+$('#xb')
 function doNote(){const p=window._p,t=$('#nt').value.trim();if(!t)return;act({kind:'note',...ref(p),text:t})}
 function render(){const h=location.hash.slice(1)||'/',[,v,id]=h.split('/');$('#upd').innerHTML=`скан <b>${D.scan?ago(D.scan):'—'}</b>`;
 const keep=document.activeElement&&document.activeElement.id;if(keep&&/^(amt|shp|pb|po|rpn|rpl|cpl|am|xb|xo|nt)$/.test(keep)&&render.done)return;
-$('#app').innerHTML=v==='d'?viewDeal(decodeURIComponent(id)):v==='p'?viewPos(decodeURIComponent(id)):viewList();render.done=true}
+const k=v==='d'?decodeURIComponent(id):v==='p'?'p'+((findPos(decodeURIComponent(id))||{}).id):'';
+$('#app').innerHTML=(v==='d'?viewDeal(decodeURIComponent(id)):v==='p'?viewPos(decodeURIComponent(id)):viewList())+(k?cond(k):'');render.done=true}
+const ICO={ok:'✅',info:'ℹ️',warn:'⚠️',risk:'⛔'};let CH=null;
+function cond(k){if(!CH)return`<div class=panel><p class=note>Завантажую перевірку умов…</p></div>`;const c=CH[k];if(!c)return'';let h='';const v=c.verify;
+if(v)h+=`<div class=panel><h3>Перевірка розрахунку · ${esc(v.verdict)}</h3><ul class=checks>${(v.lines||[]).map(x=>`<li>${esc(x)}</li>`).join('')}${(v.notes||[]).map(x=>`<li class=warn>${esc(x)}</li>`).join('')}</ul><p class=note>Перевірено ${dt(v.ts)}</p></div>`;
+const n={risk:0,warn:0};c.checks.forEach(x=>{if(x.lvl in n)n[x.lvl]++});
+return h+`<div class=panel><h3>Умови і правила · ${n.risk} ризиків, ${n.warn} застережень</h3><ul class=checks>${c.checks.map(x=>`<li class=${x.lvl}><b>${ICO[x.lvl]} ${esc(x.title)}</b> ${esc(x.text)}</li>`).join('')}</ul></div>`}
+async function loadChecks(){try{const r=await fetch('checks.json?t='+Date.now(),{cache:'no-store'});if(r.ok){CH=await r.json();render.done=false;render()}}catch(e){CH={}}}
 async function refresh(){try{const r=await fetch('trade.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return;const n=await r.json();if(n.generated===D.generated)return;
 const m={};(n.applied||[]).forEach(a=>m[a.id]=a);queue().forEach(a=>{if(m[a.id])toast((m[a.id].ok?'✅ ':'⚠️ ')+esc(m[a.id].result),8000)});saveQ(queue().filter(a=>!m[a.id]&&Date.now()-new Date(a.ts)<864e5));
 D=n;render.done=false;render()}catch(e){}}
-window.addEventListener('hashchange',()=>{render.done=false;window._tab=null;render();scrollTo(0,0)});render();setInterval(refresh,60000);
+window.addEventListener('hashchange',()=>{render.done=false;window._tab=null;render();scrollTo(0,0)});render();loadChecks();setInterval(refresh,60000);setInterval(loadChecks,300000);
 """

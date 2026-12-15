@@ -49,7 +49,8 @@ def _ser(x):
 # ---------- written by the cloud scan ----------
 
 def contracts_doc(contracts: list[Contract], spots: dict[str, float], now: datetime) -> dict:
-    return {"ts": now.isoformat(), "spots": spots, "contracts": [asdict(c) for c in contracts]}
+    return {"ts": now.isoformat(), "spots": spots, "contracts": [
+        {k: v for k, v in asdict(c).items() if k != "rules"} for c in contracts]}
 
 
 def write_contracts(path: str | Path, contracts, spots, now: datetime) -> None:

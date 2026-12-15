@@ -29,11 +29,13 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         "strategy": o.strategy, "coin": o.coin, "scale": s,
         "contract": {"venue": c.venue, "market_id": c.market_id, "key": c.key, "kind": c.kind,
                      "level": c.level, "window_end": storage.iso(c.window_end),
-                     "title": c.title, "url": c.url},
+                     "window_start": storage.iso(c.window_start), "source": c.source, "family": c.family,
+                     "title": c.title, "url": c.url, "rules": c.rules[:1500]},
         "n": o.n_contracts * s, "q": o.option_qty * s, "capital": o.capital * s,
         "profit_not_touched": o.profit_not_touched * s, "profit_touched": o.profit_touched * s,
         "apr": o.apr, "recovery_level": o.recovery_level, "min_profit": o.min_profit * s,
-        "anchor": o.anchor, "days": o.days,
+        "anchor": o.anchor, "days": o.days, "uncovered_days": o.uncovered_days,
+        "recovery_buffer": o.recovery_buffer,
         "legs": [dict(leg.__dict__, qty=leg.qty * s, est_cost_usd=leg.est_cost_usd * s,
                       est_fee_usd=leg.est_fee_usd * s) for leg in o.legs],
         "exits": [e.__dict__ for e in o.exits],
@@ -50,15 +52,19 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         p["option"] = {"venue": o.option.venue, "instrument": o.option.instrument, "key": o.option.key,
                        "opt_type": o.option.opt_type, "strike": o.option.strike,
                        "expiry": storage.iso(o.option.expiry), "fee_rate": o.option.fee_rate,
-                       "fee_cap": o.option.fee_cap}
+                       "fee_cap": o.option.fee_cap, "settlement": o.option.settlement,
+                       "min_qty": o.option.min_qty, "qty_step": o.option.qty_step}
     if o.short_option:
         sh = o.short_option
         p["short"] = {"venue": sh.venue, "instrument": sh.instrument, "key": sh.key, "opt_type": sh.opt_type,
-                      "strike": sh.strike, "fee_rate": sh.fee_rate, "fee_cap": sh.fee_cap}
+                      "strike": sh.strike, "fee_rate": sh.fee_rate, "fee_cap": sh.fee_cap,
+                      "expiry": storage.iso(sh.expiry)}
     if o.other_contract:
         oc = o.other_contract
         p["other"] = {"venue": oc.venue, "market_id": oc.market_id, "key": oc.key, "title": oc.title,
-                      "url": oc.url}
+                      "url": oc.url, "kind": oc.kind, "level": oc.level, "source": oc.source,
+                      "window_start": storage.iso(oc.window_start), "window_end": storage.iso(oc.window_end),
+                      "rules": oc.rules[:1500]}
     return p
 
 
@@ -110,6 +116,7 @@ class PaperExecutor:
         Events of the owner's own positions are also kept in self.manual as (chat_id, text)."""
         now = now or datetime.now(UTC)
         self.manual: list[tuple[str | None, str]] = []
+        self.sim: list[str] = []           # simulation events: logged, not sent
         contracts = {c.key: c for c in res.contracts}
         options = {o.key: o for o in res.options}
         events = []
@@ -132,6 +139,8 @@ class PaperExecutor:
                                  self._px.get("bet"), self._px.get("opt"))
             if ev and manual:
                 self.manual.append((row["chat_id"], for_owner(ev)))
+            elif ev and row["source"] == "sim":
+                self.sim.append(ev)
             elif ev:
                 events.append(ev)
         return events

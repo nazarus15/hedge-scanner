@@ -80,6 +80,7 @@ def parse_market(m: dict, coin: str, series: str) -> Contract | None:
         liquidity=fnum(m.get("open_interest_fp")),
         volume_24h_usd=_vol_usd(m),
         tick=0.001 if "deci" in (m.get("price_level_structure") or "") else 0.01,
+        rules=f"{m.get('rules_primary') or ''}\n{m.get('rules_secondary') or ''}".strip()[:2000],
     )
 
 

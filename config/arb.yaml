@@ -98,3 +98,8 @@ alerts:
 paper:
   auto_open: true            # paper-trade every alerted opportunity (validation, no real orders)
   capital_usd: 1000          # paper size per position (scaled down from the walked size)
+
+sim:                         # simulation: the scanner "enters" every profitable deal itself (paper, no orders)
+  auto_open: true            # every deal the page shows whose bet window ends within max_days
+  max_days: 7
+  capital_usd: 0             # 0 = the whole signal (as shown); else this size per deal

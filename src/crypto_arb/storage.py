@@ -32,11 +32,14 @@ CREATE TABLE IF NOT EXISTS marks (pid INTEGER NOT NULL, ts TEXT NOT NULL, mtm RE
 CREATE INDEX IF NOT EXISTS marks_pid ON marks(pid);
 -- actions written by the trade page (branch `owner`, actions.json), each applied once
 CREATE TABLE IF NOT EXISTS applied (id TEXT PRIMARY KEY, ts TEXT NOT NULL, ok INTEGER, result TEXT);
+-- resolution text of the markets the deals use (kept once, not in every run)
+CREATE TABLE IF NOT EXISTS rules (key TEXT PRIMARY KEY, ts TEXT NOT NULL, text TEXT NOT NULL);
 """
 # columns added after the first release (sqlite has no ADD COLUMN IF NOT EXISTS)
 MIGRATIONS = [("paper_positions", "source", "TEXT DEFAULT 'auto'"),   # auto | manual (the owner entered it)
               ("paper_positions", "chat_id", "TEXT"),
-              ("paper_positions", "cid", "TEXT")]           # the trade page's own id of the position
+              ("paper_positions", "cid", "TEXT"),           # the trade page's own id of the position
+              ("paper_positions", "verify", "TEXT")]        # verify.py: how it settled, checked
 
 
 def iso(dt: datetime) -> str:
@@ -117,6 +120,7 @@ def prune(db: sqlite3.Connection, keep_days: float = 14.0) -> None:
         db.execute("UPDATE runs SET stats = ? WHERE id = ?", (dumps(st), r["id"]))
     db.execute("DELETE FROM marks WHERE ts < ? AND rowid NOT IN (SELECT MIN(rowid) FROM marks "
                "GROUP BY pid, substr(ts, 1, 13))", (iso(datetime.now(UTC) - timedelta(days=2)),))
+    db.execute("DELETE FROM rules WHERE ts < ?", (iso(datetime.now(UTC) - timedelta(days=keep_days)),))
     db.commit()
     db.execute("VACUUM")
 
@@ -264,6 +268,34 @@ def all_positions(db: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]
     """Auto paper positions (opened by the scanner itself)."""
     return db.execute("SELECT * FROM paper_positions WHERE COALESCE(source, 'auto') = 'auto' "
                       "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+
+
+def sim_positions(db: sqlite3.Connection, limit: int = 500) -> list[sqlite3.Row]:
+    """Positions the scanner opened by itself in the short-expiry simulation."""
+    return db.execute("SELECT * FROM paper_positions WHERE source = 'sim' ORDER BY id DESC LIMIT ?",
+                      (limit,)).fetchall()
+
+
+def ever_position(db: sqlite3.Connection, key: str, source: str) -> bool:
+    return db.execute("SELECT 1 FROM paper_positions WHERE key = ? AND source = ?",
+                      (key, source)).fetchone() is not None
+
+
+def set_verify(db: sqlite3.Connection, pid: int, v: dict) -> None:
+    db.execute("UPDATE paper_positions SET verify = ? WHERE id = ?", (dumps(v), pid))
+    db.commit()
+
+
+def save_rules(db: sqlite3.Connection, texts: dict[str, str], now: datetime) -> None:
+    for k, t in texts.items():
+        if t:
+            db.execute("INSERT INTO rules(key, ts, text) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE "
+                       "SET ts = excluded.ts, text = excluded.text", (k, iso(now), t))
+    db.commit()
+
+
+def get_rules(db: sqlite3.Connection) -> dict[str, str]:
+    return {r["key"]: r["text"] for r in db.execute("SELECT key, text FROM rules")}
 
 
 def has_position(db: sqlite3.Connection, key: str) -> bool:
