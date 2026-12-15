@@ -133,7 +133,7 @@ HEAD = ("<tr><th>#</th><th class=l>Угода</th><th>Відкрито</th><th>�
 
 
 def page(db, now: datetime | None = None) -> str:
-    from .export import CSS, FONTS, JS  # noqa: PLC0415 - export imports this module
+    from .export import CSS, FONTS, JS, _more, _paper_rows, _paper_stats  # noqa: PLC0415 - export imports this module
 
     now = now or datetime.now(UTC)
     rows = storage.sim_positions(db, 1000)
@@ -180,6 +180,7 @@ def page(db, now: datetime | None = None) -> str:
 {kpis}{ver}{by}
 <section id=sec-open><h2>Відкриті <span class=n>{len(live)}</span></h2>{table(live, "Зараз немає відкритих симуляцій.")}</section>
 <section id=sec-closed><h2>Закриті <span class=n>{len(done)}</span></h2>{table(done, "Ще жодна не закрилась.")}</section>
+{_more("Paper-позиції сканера (усі сигнали)", _paper_stats(db) + _paper_rows(db))}
 <p class=foot>Згенеровано {now:%d.%m.%Y %H:%M} UTC. Симуляція, не торгівля. Рішення і виконання — вручну.</p>
 </main></body></html>"""
 

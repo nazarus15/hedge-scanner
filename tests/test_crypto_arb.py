@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from crypto_arb import fees, pricing, storage
+from crypto_arb import fees, pricing, sim, storage
 from crypto_arb.alerts import dispatch, format_opportunity, should_alert
 from crypto_arb.collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from crypto_arb.config import Config, Filters, load
@@ -718,8 +718,9 @@ def test_paper_limit_stats_on_page(tmp_path):
     PaperExecutor(db).open(mk, NOW)
     storage.save_run(db, SimpleNamespace(started=NOW, stats={}, health={}, spots={}, opportunities=[],
                                          cross=[], rejected=[]))
-    html = render(db)
+    html = sim.page(db, NOW)                     # paper positions live on the simulation tab
     assert "Лімітні paper-ордери: 1" in html and "ще чекають 1" in html
+    assert "Лімітні paper-ордери" not in render(db)
 
 
 def test_deal_links_point_to_the_page_row(tmp_path):
@@ -810,14 +811,15 @@ def test_page_enter_button_and_my_deals(tmp_path):
     storage.save_run(db, res)
     deal = res.opportunities[0]
     html = render(db)
-    assert f"trade.html#/d/{deal.anchor}" in html and "Поки порожньо" in html
+    assert f"trade.html#/d/{deal.anchor}" in html
     storage.cache_deals(db, [(deal.anchor, deal.key, plan_of(deal, deal.capital))], NOW)
     manage.enter(db, deal.anchor, NOW, cid="c1")
     storage.update_position(db, 1, mtm=1.25, now=NOW)
     storage.add_mark(db, 1, NOW, 0.5, 60000.0, 0.88, 900.0)
     storage.add_mark(db, 1, NOW, 1.25, 61000.0, 0.89, 905.0)
-    html = render(db)
-    assert "id=m-1" in html and "+$1.25" in html and "<polyline" in html and "trade.html#/p/1" in html
+    html = render(db)                            # the deals tab does not list open positions
+    assert "id=m-1" not in html and "sec-mine" not in html
+    assert "<b class=cnt>1</b>" in html          # only the count on the "Мої угоди" tab
 
 
 def test_page_shows_profit_for_the_term(tmp_path):

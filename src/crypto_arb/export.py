@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import nav, rules, scenarios, storage, tracking
+from . import nav, rules, scenarios, storage
 from .channel import safe_cross
 from .models import option_url
 
@@ -612,83 +612,6 @@ def _btn(href: str | None, text: str, cls: str = "") -> str:
     return f"<a class='btn {cls}' href='{escape(href, quote=True)}' target=_blank rel=noopener>{text}</a>"
 
 
-def _usd(x: float | None) -> str:
-    return "—" if x is None else f"{'+' if x >= 0 else '−'}${abs(x):,.2f}"
-
-
-def _kv(label: str, value: str, sub: str = "", cls: str = "") -> str:
-    return (f"<div class=kv><div class=l>{label}</div><div class='v {cls}'>{value}</div>"
-            + (f"<div class=sub>{sub}</div>" if sub else "") + "</div>")
-
-
-def _mine_card(r, marks: list, now: datetime) -> str:
-    st = tracking.stats(r, marks, now)
-    p, pid = st["plan"], r["id"]
-    name = f"{escape(p['coin'])} {_arrow(p['contract'])}{p['contract']['level']:,.6g}"
-    deal = f"<a href='#{escape(p['anchor'])}'>угода на сайті</a> · " if p.get("anchor") else ""
-    venue = _v(p["contract"]["venue"])
-    val, cap = st["value"], st["capital"]
-    pill = "good" if st["live"] else ("good" if (val or 0) > 0 else "bad" if (val or 0) < 0 else "")
-    kvs = (_kv("Капітал", f"${cap:,.2f}", f"зайшов {_ts(r['opened'])}")
-           + _kv("План", _usd(st["plan_min"]), f"{st['plan_pct']:.2%} за строк", "good")
-           + _kv("Зараз" if st["live"] else "Результат", _usd(val),
-                 "—" if st["value_pct"] is None else f"{st['value_pct']:+.2%} капіталу", _cls(val))
-           + _kv("Від плану", "—" if st["of_plan"] is None else f"{st['of_plan']:.0%}",
-                 f"найкраще {_usd(st['best'])} · найгірше {_usd(st['worst'])}" if st["best"] is not None else "")
-           + _kv("Строк", f"{st['left_days']:.1f} дн" if st["live"] else "—",
-                 f"<span class=prog><i style='width:{st['elapsed']:.0%}'></i></span>"
-                 f" {st['held_days']:.1f} дн у угоді"))
-    level = ""
-    if st["spot"]:
-        warn = "bad" if st["dist"] is not None and st["dist"] < 0.02 else ""
-        level = (f"<p>{escape(p['coin'])} зараз <b>{st['spot']:,.6g}</b> · рівень {st['level']:,.6g} · "
-                 f"до торкання <b class={warn}>{st['dist']:.1%}</b>"
-                 + (f" · H* {st['recovery']:,.6g}" if st["recovery"] else "") + "</p>")
-    legs = "".join(
-        f"<tr><td class=l>{escape(lg['name'])}</td><td>{lg['qty']:,.4g}</td><td>{lg['entry']:,.4g}</td>"
-        f"<td>{_f(lg['now'], '{:,.4g}')}</td>"
-        f"<td class={_cls(lg['change'])}>{_usd(lg['change'])}</td></tr>" for lg in st["legs"])
-    legs = ("<table class=plan><tr><th class=l>Нога</th><th>К-сть</th><th>Вхід</th><th>Зараз</th><th>Зміна</th>"
-            f"</tr>{legs}</table>")
-    chart = tracking.spark([v for _, v in st["path"]], 520, 90)
-    chart = (f"<div class=chart>{chart}<div class=sub>оцінка закриття за кожен скан, $ · пунктир — нуль</div></div>"
-             if chart else "<p class=muted>Графік з'явиться після кількох сканів.</p>")
-    events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in reversed(st["events"]))
-    buttons = (f"<a class='btn go' href='trade.html#/p/{pid}'>Відкрити вікно позиції →</a>")
-    return (f"<div class=card id=m-{pid}><div class=ch><div><b class=big>#{pid} {name}</b> "
-            f"<span class='pill {pill}'>{escape(st['status_ua'])}</span>"
-            f"<div class=sub>{deal}{escape(p['strategy'])} · {venue} · до {_ts(p['contract']['window_end'])}</div>"
-            f"</div><div class=acts>{buttons}</div></div>"
-            f"<div class=kvs>{kvs}</div>{level}<div class=two><div>{chart}</div><div>{legs}</div></div>"
-            + _more(f"Історія і план <span class=dim>{len(st['events'])}</span>",
-                    (f"<ul>{events}</ul>" if events else "<p class=muted>Подій ще немає.</p>") + _plan(p))
-            + "</div>")
-
-
-def _mine_rows(db) -> str:
-    """The owner's own positions ("I entered"): totals, then a card per position with stats and buttons."""
-    now = datetime.now(UTC)
-    rows = storage.my_positions(db)
-    if not rows:
-        return ("<p class=muted>Поки порожньо. Зайди в угоду на вкладці <a href='trade.html'>Мої угоди</a> — "
-                "сканер почне її вести: оцінка «зараз» кожні 5 хв, графік, ноги, сповіщення про торкання "
-                "і розрахунок.</p>")
-    t = tracking.summary(rows)
-    kpis = (f"<div class=kpis><div class=kpi><div class=l>Відкрито</div><div class=v>{t['open']}</div></div>"
-            f"<div class=kpi><div class=l>Вкладено</div><div class=v>${t['capital']:,.0f}</div></div>"
-            f"<div class=kpi><div class=l>Зараз / план</div><div class='v {_cls(t['now'])}'>{_usd(t['now'])}"
-            f"<small class=muted> / {_usd(t['plan'])}</small></div></div>"
-            + (f"<div class=kpi><div class=l>Закрито</div><div class='v {_cls(t['realized'])}'>"
-               f"{_usd(t['realized'])}<small class=muted> · {t['wins']}/{t['closed']} у плюсі</small></div></div>"
-               if t["closed"] else "<div class=kpi><div class=l>Закрито</div><div class=v>—</div></div>")
-            + "</div>")
-    live = [r for r in rows if r["status"] in tracking.LIVE]
-    done = [r for r in rows if r["status"] not in tracking.LIVE]
-    cards = "".join(_mine_card(r, storage.get_marks(db, r["id"]), now) for r in live)
-    old = "".join(_mine_card(r, storage.get_marks(db, r["id"]), now) for r in done[:20])
-    return kpis + cards + (_more(f"Закриті <span class=dim>{len(done)}</span>", old) if done else "")
-
-
 def _ago(ts: str) -> str:
     m = (datetime.now(UTC) - datetime.fromisoformat(ts)).total_seconds() / 60.0
     return "щойно" if m < 1 else f"{m:.0f} хв тому" if m < 120 else f"{m / 60:.0f} год тому"
@@ -778,15 +701,12 @@ def render(db) -> str:
                 "<div class=tbl><table><tr><th class=l>Джерело</th><th>Записів</th><th>Час</th><th class=l>Стан</th>"
                 f"</tr>{src_rows}</table></div><h4>Останні сканування</h4><div class=tbl><table><tr>"
                 f"<th class=l>Час</th><th>Угод</th><th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>")
-        mine = _mine_rows(db)
-        nmine = sum(1 for r in storage.my_positions(db) if r["status"] in tracking.LIVE)
-        secs = nav.sections([("sec-mine", "Мої угоди", nmine), ("sec-hedge", "Зворотний хедж", len(hedges)),
+        secs = nav.sections([("sec-hedge", "Зворотний хедж", len(hedges)),
                              ("sec-cross", "Між майданчиками", len(cross))]
                             + ([("sec-ladder", "Драбина", len(ladder))] if ladder else [])
                             + ([("sec-digital", "Проти спреду", len(digital))] if digital else [])
                             + [("sec-more", "Більше", None)])
         body = (ticker + kpis + bar
-                + _section("Мої угоди", "ті, куди ти зайшов · оновлюються кожен скан", nmine, mine, "sec-mine")
                 + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges),
                            "sec-hedge")
                 + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross), "sec-cross")
@@ -800,7 +720,6 @@ def render(db) -> str:
                          "<p class=muted>YES Kalshi + NO Polymarket: торкання лише на Binance програє обидві ноги. "
                          "У канал не потрапляють.</p>" + _pair_rows(risky)) if risky else "")
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))
-                + _more("Paper-позиції", _paper_stats(db) + _paper_rows(db))
                 + _more("Стан сканера", tech)
                 + _more("Як читати", GLOSSARY) + "</section>")
     now = datetime.now(UTC).strftime("%d.%m.%Y %H:%M")
