@@ -333,6 +333,17 @@ def _apr(o: dict) -> str:
     return f"<td class='apr {cls}'>{a:.0%}</td>"
 
 
+def roi(o: dict) -> float:
+    """Guaranteed profit as a share of the capital, over the deal's whole term (not annualised)."""
+    return o["min_profit"] / o["capital"] if o.get("capital") else 0.0
+
+
+def _roi(o: dict) -> str:
+    r = roi(o)
+    cls = "good" if r >= 0.03 else "" if r >= 0.01 else "muted"
+    return f"<td class='apr {cls}'>{r:.2%}</td>"
+
+
 def _gain(x: float) -> str:
     return f"<td><span class='pill {_cls(x)}'>{_money(x)}</span></td>"
 
@@ -384,7 +395,7 @@ TIPS = {
     "NO": "ціна NO за контракт (виплата $1)", "Капітал": "усе, що треба заплатити, з комісіями",
     "Не торкн.": "прибуток, якщо рівень не торкнуть до дедлайну", "Торкн.": "прибуток, якщо торкнуть і опціон продано",
     "Гарантовано": "гірша гілка мінус очікувана втрата днів без покриття", "APR": "річна дохідність (для <2 дн — не рахується)",
-    "Строк": "до дедлайну ставки", "H*": "до якого рівня після торкання опціон ще продається без збитку",
+    "Строк": "до дедлайну ставки", "За строк": "гарантований прибуток / капітал за весь строк угоди", "H*": "до якого рівня після торкання опціон ще продається без збитку",
     "К-сть": "контрактів на кожній нозі", "YES": "де і почім купити YES", "Розрахунок": "момент розрахунку обох ніг",
 }
 
@@ -427,12 +438,12 @@ def _hedge_rows(opps: list[dict]) -> str:
                  + f"<td>{_f(o['capital'], '${:,.0f}')}</td>"
                  + f"<td class='hide-s {_cls(o['profit_not_touched'])}'>{_money(o['profit_not_touched'])}</td>"
                  + f"<td class='hide-s {_cls(o['profit_touched'])}'>{_money(o['profit_touched'])}</td>"
-                 + _gain(o["min_profit"]) + _apr(o)
+                 + _gain(o["min_profit"]) + _roi(o) + _apr(o)
                  + f"<td>{_left(o['days'])}</td>"
                  + f"<td class=hide-s>{_f(o['recovery_level'], '{:,.6g}')}"
                  f"<div class=sub>{_f(o['recovery_buffer'], '{:+.2%}')}</div></td>")
-        rows.append(_trow(o, cells, steps, _hedge_detail(o), 10))
-    return _table(["Угода", "NO", "Опціон", "Капітал", "Не торкн.", "Торкн.", "Гарантовано", "APR", "Строк",
+        rows.append(_trow(o, cells, steps, _hedge_detail(o), 11))
+    return _table(["Угода", "NO", "Опціон", "Капітал", "Не торкн.", "Торкн.", "Гарантовано", "За строк", "APR", "Строк",
                    "H*"], rows, "Зараз немає хеджів, що проходять фільтри.")
 
 
@@ -458,9 +469,9 @@ def _pair_rows(opps: list[dict], ladder: bool = False) -> str:
                  + f"<td class=l>{yes}<div class=sub>{o['cost_bet'] / n:.3f} · {_how(o, 'bet')}</div></td>"
                  + f"<td class=l>{no}<div class=sub>{o['cost_option'] / n:.3f} · {_how(o, 'opt')}</div></td>"
                  + f"<td>{n:,.0f}</td><td>{_f(o['capital'], '${:,.0f}')}</td>"
-                 + _gain(o["min_profit"]) + _apr(o) + f"<td>{_left(o['days'])}</td>")
-        rows.append(_trow(o, cells, steps, _cross_detail(o), 8))
-    return _table(["Угода", "YES", "NO", "К-сть", "Капітал", "Гарантовано", "APR", "Строк"], rows,
+                 + _gain(o["min_profit"]) + _roi(o) + _apr(o) + f"<td>{_left(o['days'])}</td>")
+        rows.append(_trow(o, cells, steps, _cross_detail(o), 9))
+    return _table(["Угода", "YES", "NO", "К-сть", "Капітал", "Гарантовано", "За строк", "APR", "Строк"], rows,
                   "Зараз немає пар, що проходять фільтри.")
 
 
@@ -486,10 +497,10 @@ def _digital_rows(opps: list[dict]) -> str:
                  f"{o['n_contracts']:,.0f}</div></td>"
                  + f"<td class=l>{_optlink(lo)}<div class=sub>"
                  f"− {escape(sh['instrument'])} · {q:g}</div></td>"
-                 + f"<td>{_f(o['capital'], '${:,.0f}')}</td>" + _gain(o["min_profit"])
+                 + f"<td>{_f(o['capital'], '${:,.0f}')}</td>" + _gain(o["min_profit"]) + _roi(o)
                  + f"<td>{_ts(c['window_end'])}</td>")
-        rows.append(_trow(o2, cells, steps, detail, 6))
-    return _table(["Ринок", "Ставка", "Спред", "Капітал", "Гарантовано", "Розрахунок"], rows, "")
+        rows.append(_trow(o2, cells, steps, detail, 7))
+    return _table(["Ринок", "Ставка", "Спред", "Капітал", "Гарантовано", "За строк", "Розрахунок"], rows, "")
 
 
 def _near_rows(opps: list[dict]) -> str:
@@ -579,7 +590,9 @@ def _mine_rows(db) -> str:
         rows.append(_row(
             f"<td>#{r['id']}</td><td class=l>{link}<div class=sub>{escape(p['strategy'])}</div></td>"
             f"<td>{_ts(r['opened'])}</td><td>{_f(p['capital'], '${:,.0f}')}</td>"
-            f"<td class=good>{_money(plan)}</td><td class={_cls(val)}><b>{_f(val, '${:+,.2f}')}</b></td>"
+            f"<td class=good>{_money(plan)}<div class=sub>{plan / p['capital']:.2%}</div></td>"
+            f"<td class={_cls(val)}><b>{_f(val, '${:+,.2f}')}</b>"
+            f"<div class=sub>{_f(val / p['capital'] if val is not None else None, '{:+.2%}')}</div></td>"
             f"<td>{escape(STATUS.get(r['status'], r['status']))}</td>"
             f"<td>{_left(left) if live and left > 0 else '—'}</td>", detail, 8))
     if not rows:

@@ -818,3 +818,18 @@ def test_page_enter_button_and_my_deals(tmp_path):
     storage.update_position(db, 1, mtm=1.25, now=NOW)
     html = render(db)
     assert "Мої угоди" in html and "$+1.25" in html
+
+
+def test_page_shows_profit_for_the_term(tmp_path):
+    from crypto_arb.export import roi  # noqa: PLC0415
+
+    assert roi({"min_profit": 7.5, "capital": 300.0}) == pytest.approx(0.025)
+    assert roi({"min_profit": 1.0, "capital": 0.0}) == 0.0
+    db = storage.connect(tmp_path / "a.db")
+    c, o = contract(), option()
+    v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [])}, {o.key: [Level(900.0, 50)]})
+    res = scan(cfg(), v, NOW)
+    storage.save_run(db, res)
+    deal = res.opportunities[0]
+    html = render(db)
+    assert "За строк" in html and f"{deal.min_profit / deal.capital:.2%}" in html
