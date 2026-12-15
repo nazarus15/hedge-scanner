@@ -67,6 +67,18 @@ def of(d: dict) -> list[dict]:
             out.append(_row("❌", f"Торкнулось після експірації опціону {_date(opt.get('expiry'))}{chance}",
                             -cap, f"останні {unc:.1f} дн ставка без покриття"))
         return out
+    if st == "mirror_hedge":
+        opt = d.get("option") or {}
+        inst = opt.get("instrument", "опціон")
+        out = [_row("✅", f"Не торкнулось {arrow}{lvl} до {end}", a,
+                    f"YES програє, проданий {inst} згорає — премія лишається"),
+               _row("⚠️", f"Торкнулось {arrow}{lvl}, опціон викуплено одразу", b,
+                    "найгірша модель: торкання зараз, IV ×1.25; пізніше торкання — більше", hi=a + n),
+               _row("💰", f"Торкнулось після експірації опціону {_date(opt.get('expiry'))}", a + n,
+                    "YES платить, опціон уже згорів")]
+        out.append(_row("❌", "Торкнулось, а викуп запізнився або IV стрибнула вище", b,
+                        "кожен $ ціни за страйком — збиток на кількість монет; без викупу — без межі"))
+        return out
     if st in ("cross_venue", "ladder"):
         oc = d.get("other") or d.get("other_contract") or {}
         ov = oc.get("venue", "")

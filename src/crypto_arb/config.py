@@ -47,6 +47,11 @@ class Config:
     sim_auto_open: bool = True         # open every profitable deal with a near deadline as a simulation
     sim_max_days: float = 7.0          # ... whose bet window ends within this many days
     sim_capital: float = 0.0           # size of each simulated deal; 0 = the whole signal
+    sim_early_close: bool = True       # close a simulation early when closing now beats its plan
+    sim_early_gain: float = 0.0        # ... by more than this many USD
+    mirror_enabled: bool = True        # mirror hedge (YES + sold option): priced for the simulation only
+    mirror_iv_up: float = 1.25         # buyback at the touch is priced with the IV raised by this factor
+    mirror_max_days: float = 7.0       # the simulation opens mirrors whose bet window ends within this
     channel_id: str | None = None      # Telegram channel (@name or -100...); else env / auto-discovery
     channel_digest_min: float = 60.0   # digest of all openable deals every N minutes
     channel_new_window_min: float = 120.0  # a deal is "new" if not seen during the last N minutes
@@ -75,6 +80,11 @@ def load(path: str | Path = DEFAULT_CONFIG) -> Config:
         sim_auto_open=bool((raw.get("sim") or {}).get("auto_open", True)),
         sim_max_days=float((raw.get("sim") or {}).get("max_days", 7)),
         sim_capital=float((raw.get("sim") or {}).get("capital_usd", 0)),
+        sim_early_close=bool((raw.get("sim") or {}).get("early_close", True)),
+        sim_early_gain=float((raw.get("sim") or {}).get("early_min_gain_usd", 0)),
+        mirror_enabled=bool((raw.get("mirror") or {}).get("enabled", True)),
+        mirror_iv_up=float((raw.get("mirror") or {}).get("iv_up", 1.25)),
+        mirror_max_days=float((raw.get("mirror") or {}).get("max_days", 7)),
         execution=str(raw.get("execution", "maker")),
         channel_id=(raw.get("channel") or {}).get("id"),
         channel_digest_min=float((raw.get("channel") or {}).get("digest_every_min", 60)),

@@ -65,6 +65,8 @@ def leg_names(p: dict) -> tuple[str, str]:
         return f"{p['legs'][0].get('outcome', 'YES')} Kalshi", "спред опціонів"
     if "other" in p:
         return "YES", "NO (інший ринок)"
+    if p["strategy"] == "mirror_hedge":
+        return "YES", "продано " + (p.get("option") or {}).get("instrument", "опціон")
     return "NO", (p.get("option") or {}).get("instrument", "опціон")
 
 
@@ -75,6 +77,11 @@ def second_qty(p: dict) -> float:
 def branches(p: dict) -> list[tuple[str, float]]:
     """What the position pays at the end in each outcome (the part closed earlier included)."""
     got = realized(p)
+    if p["strategy"] == "mirror_hedge":
+        return [
+            ("не торкнеться: опціон згорає, премія лишається", p["profit_not_touched"] + got),
+            ("торкнеться: YES виграв, опціон викуплено (найгірша модель)", p["profit_touched"] + got),
+        ]
     if p["strategy"] == "reverse_hedge":
         return [
             ("не торкнеться до дедлайну", p["profit_not_touched"] + got),

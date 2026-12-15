@@ -16,9 +16,10 @@ from . import nav, rules, storage
 from .execution import plan_of
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
-          "closed": "розраховано", "cancelled": "скасовано"}
+          "closed": "розраховано", "cancelled": "скасовано",
+          "early": "закрито достроково"}
 NAMES = {"reverse_hedge": "Зворотний хедж", "cross_venue": "Між майданчиками", "ladder": "Драбина",
-         "digital_spread": "Ставка проти спреду"}
+         "digital_spread": "Ставка проти спреду", "mirror_hedge": "Дзеркальний хедж ⚠️"}
 
 
 def days_left(o, now: datetime) -> float:
@@ -44,7 +45,7 @@ def value(r) -> float | None:
 
 def summary(rows) -> dict:
     live = [r for r in rows if r["status"] in ("open", "pending")]
-    done = [r for r in rows if r["status"] in ("touched", "not_touched", "closed")]
+    done = [r for r in rows if r["status"] in ("touched", "not_touched", "closed", "early")]
     plans = {r["id"]: json.loads(r["plan"]) for r in rows}
     ver = [json.loads(r["verify"]) for r in done if r["verify"]]
     by: dict[str, dict] = {}
@@ -64,6 +65,7 @@ def summary(rows) -> dict:
         "cap_closed": sum(plans[r["id"]]["capital"] for r in done),
         "wins": sum((r["pnl"] or 0.0) > 0 for r in done),
         "touched": sum(r["status"] == "touched" for r in done),
+        "early": sum(r["status"] == "early" for r in done),
         "cancelled": sum(r["status"] == "cancelled" for r in rows),
         "verified": sum(1 for v in ver if v.get("final")),
         "agree": sum(1 for v in ver if v.get("final") and v.get("agree") is not False and v.get("lvl") == "ok"),
@@ -132,6 +134,40 @@ HEAD = ("<tr><th>#</th><th class=l>Угода</th><th>Відкрито</th><th>�
         "<th>План</th><th>P&L / зараз</th><th title='перевірка умов'>Умови</th><th>Перевірка</th><th></th></tr>")
 
 
+def _mirrors(db) -> list[dict]:
+    run = storage.last_run(db)
+    if not run:
+        return []
+    return [o for o in storage.run_opportunities(db, run["id"]) if o["strategy"] == "mirror_hedge"]
+
+
+def _mirror_rows(ms: list[dict]) -> str:
+    """The risky mirror hedges found by the last scan (the simulation opens those ending within max_days)."""
+    from . import scenarios  # noqa: PLC0415
+
+    if not ms:
+        return ("<p class=muted>Зараз немає: YES дорожчий за премію, яку дає проданий опціон на кожен $1 "
+                "викупу. Сканер шукає щоскану.</p>")
+    rows = []
+    for o in ms:
+        c, op = o["contract"], o.get("option") or {}
+        yes = o["cost_bet"] / o["n_contracts"] if o["n_contracts"] else 0.0
+        detail = (f"<p><a href='{escape(c.get('url', ''), quote=True)}' target=_blank rel=noopener>"
+                  f"{escape(c['title'])}</a></p><p>Купити YES {o['n_contracts']:,.2f} × {yes:.3f} · продати "
+                  f"{escape(op.get('instrument', ''))} {o['option_qty']:g} монет за ${o['premium']:,.2f} · "
+                  f"найгірший викуп ${o['buyback']:,.2f}/монета</p>{scenarios.html(o)}"
+                  + rules.html(rules.check(o)) + "".join(f"<p class=muted>{escape(x)}</p>" for x in o.get("notes", [])))
+        rows.append(f"<tr class=row onclick='tg(this,event)'><td class=l><b>{escape(_name(o))}</b>"
+                    f"<div class=sub>{escape(c['venue'])} · {escape(op.get('instrument', ''))}</div></td>"
+                    f"<td>{_ts(c['window_end'])}<div class=sub>{o['days']:.1f} дн</div></td>"
+                    f"<td>${o['capital']:,.0f}</td><td class=good>{_usd(o['profit_not_touched'])}</td>"
+                    f"<td>{_usd(o['profit_touched'])}</td><td>{o['apr']:.0%}</td><td class=tg>▸</td></tr>"
+                    f"<tr class=det hidden><td colspan=7>{detail}</td></tr>")
+    head = ("<tr><th class=l>Угода</th><th>Дедлайн</th><th>Капітал з маржею</th><th>Не торкн.</th>"
+            "<th>Торкн. (гірше)</th><th>APR</th><th></th></tr>")
+    return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>"
+
+
 def page(db, now: datetime | None = None) -> str:
     from .export import CSS, FONTS, JS, _more, _paper_rows, _paper_stats  # noqa: PLC0415 - export imports this module
 
@@ -143,6 +179,7 @@ def page(db, now: datetime | None = None) -> str:
     live = [r for r in rows if r["status"] in ("open", "pending")]
     done = [r for r in rows if r["status"] not in ("open", "pending")]
     roi = s["pnl"] / s["cap_closed"] if s["cap_closed"] else None
+    ms = _mirrors(db)
 
     def kpi(label, v, cls=""):
         return f"<div class=kpi><div class=l>{label}</div><div class='v {cls}'>{v}</div></div>"
@@ -156,7 +193,8 @@ def page(db, now: datetime | None = None) -> str:
             + kpi("План закритих", _usd(s["plan_closed"]) if s["closed"] else "—")
             + kpi("На капітал", f"{roi:+.2%}" if roi is not None else "—", _cls(roi)) + "</div>")
     ver = (f"<p class=muted>Перевірено розрахунків: {s['verified']} з {s['closed']}; підтверджено {s['agree']}, "
-           f"розбіжностей {s['mismatch']}. Торкнулось {s['touched']}, скасовано (ліміти не виконались) "
+           f"розбіжностей {s['mismatch']}. Закрито достроково {s['early']} (вигідніше за план). "
+           f"Торкнулось {s['touched']}, скасовано (ліміти не виконались) "
            f"{s['cancelled']}.</p>")
     by = "".join(f"<tr><td class=l>{escape(NAMES.get(k, k))}</td><td>{x['n']}</td><td>{x['wins']}</td>"
                  f"<td class={_cls(x['pnl'])}>{_usd(x['pnl'])}</td><td>{_usd(x['plan'])}</td>"
@@ -172,14 +210,20 @@ def page(db, now: datetime | None = None) -> str:
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Симуляція · Crypto arb</title>
 {FONTS}<style>{CSS}{nav.CSS}</style><script>{JS}{nav.JS}</script></head><body>
-{nav.bar("sim", nav.counts(db))}{nav.sections([("sec-open", "Відкриті", len(live)), ("sec-closed", "Закриті", len(done))])}
+{nav.bar("sim", nav.counts(db))}{nav.sections([("sec-open", "Відкриті", len(live)), ("sec-closed", "Закриті", len(done)), ("sec-mirror", "Дзеркальний хедж ⚠️", len(ms))])}
 <main><h2 class=ptitle>Автовідкриття · симуляція угод до 7 днів</h2>
 <p class=muted>Скринер сам «заходить» у кожну вигідну угоду з дедлайном до 7 днів — на повний обсяг сигналу,
 за цінами скану — і веде її до розрахунку. Після закриття перевіряє: як розрахувала біржа, чи збігається це з
-незалежною ціною монети, за скільки розрахувались опціони, і перераховує P&amp;L з фактів. Нічого не купується.</p>
+незалежною ціною монети, за скільки розрахувались опціони, і перераховує P&amp;L з фактів. Якщо продати обидві
+ноги зараз (за bid скану, мінус комісії виходу) вигідніше за гарантований план — закриває достроково.
+Нічого не купується.</p>
 {kpis}{ver}{by}
 <section id=sec-open><h2>Відкриті <span class=n>{len(live)}</span></h2>{table(live, "Зараз немає відкритих симуляцій.")}</section>
 <section id=sec-closed><h2>Закриті <span class=n>{len(done)}</span></h2>{table(done, "Ще жодна не закрилась.")}</section>
+<section id=sec-mirror><h2>Дзеркальний хедж ⚠️ <span class=n>{len(ms)}</span></h2>
+<p class=muted>YES на торкання + проданий опціон за рівнем. <b>Ризиковий, не арбітраж:</b> при торканні опціон
+викуповується за ринком, план рахує найгірший викуп (торкання зараз, IV ×1.25). Тільки симуляція — у канал і на
+вкладку «Угоди» не потрапляє; симуляція відкриває ті, що закінчуються за 7 днів.</p>{_mirror_rows(ms)}</section>
 {_more("Paper-позиції сканера (усі сигнали)", _paper_stats(db) + _paper_rows(db))}
 <p class=foot>Згенеровано {now:%d.%m.%Y %H:%M} UTC. Симуляція, не торгівля. Рішення і виконання — вручну.</p>
 </main></body></html>"""

@@ -288,6 +288,41 @@ def _digital(v: dict) -> list[dict]:
     return out
 
 
+def _mirror(v: dict, d: dict) -> list[dict]:
+    """YES + a sold option beyond the barrier (mirror.py): what makes it work and what can break it."""
+    c, o = v["c"], v["opt"] or {}
+    up = c["kind"] != TOUCH_DOWN
+    want = "call" if up else "put"
+    out = [{"id": "model", "lvl": "risk", "title": "Не гарантовано: викуп за моделлю",
+            "text": "При торканні проданий опціон треба викупити одразу. Скільки він коштуватиме, наперед невідомо: "
+                    "план рахує найгірше (торкання зараз, IV ×1.25). Не викупиш вчасно — збиток без межі."}]
+    if o.get("opt_type") != want:
+        out.append({"id": "direction", "lvl": "risk", "title": "Тип проданого опціону",
+                    "text": f"Для бар'єра {'вгору' if up else 'вниз'} продається {want}, а в плані {o.get('opt_type')}."})
+    if o.get("strike") is not None:
+        k, h = float(o["strike"]), float(c["level"])
+        ok = k >= h if up else k <= h
+        out.append({"id": "strike", "lvl": "ok" if ok else "risk", "title": "Страйк за бар'єром",
+                    "text": (f"Страйк {_lv(k)}, бар'єр {_lv(h)}: без торкання опціон згорає." if ok else
+                             f"Страйк {_lv(k)} перед бар'єром {_lv(h)}: опціон може бути в грошах без торкання.")})
+    exp, end = _t(o.get("expiry")), _t(c["window_end"])
+    if exp and end:
+        gap = _hours(end, exp)
+        out.append({"id": "cover", "lvl": "ok" if gap <= 0.01 else "risk", "title": "Експірація в межах вікна",
+                    "text": (f"Опціон {_when(exp)}, ставка до {_when(end)}: до кінця ставки проданий опціон "
+                             "уже розрахований." if gap <= 0.01 else
+                             f"Опціон {_when(exp)} живе довше за ставку ({_when(end)}): ризик без покриття.")})
+    m = d.get("mirror") or {}
+    mg = m.get("margin") if m else d.get("margin")
+    if mg:
+        out.append({"id": "margin", "lvl": "warn", "title": "Маржа під проданий опціон",
+                    "text": f"Оцінка ${mg:,.2f} (у капіталі). Біржа може вимагати більше при русі ціни."})
+    out.append({"id": "basis", "lvl": "warn", "title": "Різні джерела ціни",
+                "text": "Ставка рахує торкання за своїм джерелом, опціон — за індексом біржі: якщо індекс на "
+                        "експірації за страйком без торкання ставки — збиток на різницю."})
+    return out
+
+
 def _execution(v: dict) -> dict:
     if v["execution"] == "maker":
         return {"id": "execution", "lvl": "warn", "title": "Лімітні ордери",
@@ -332,6 +367,8 @@ def check(d: dict, text: str | None = None, spot: float | None = None, now: date
     out += _window(c, now)
     if v["strategy"] == "digital_spread":
         out += _digital(v)
+    elif v["strategy"] == "mirror_hedge":
+        out += _mirror(v, d)
     elif v["strategy"] in ("cross_venue", "ladder"):
         out += _pair(v)
     else:

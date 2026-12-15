@@ -103,3 +103,10 @@ sim:                         # simulation: the scanner "enters" every profitable
   auto_open: true            # every deal the page shows whose bet window ends within max_days
   max_days: 7
   capital_usd: 0             # 0 = the whole signal (as shown); else this size per deal
+  early_close: true          # close early when selling now (bids, minus exit fees) beats the guaranteed plan
+  early_min_gain_usd: 0      # ... by more than this
+
+mirror:                      # mirror hedge: YES + a SOLD option beyond the barrier. Risky (model-based), sim only
+  enabled: true
+  iv_up: 1.25                # the buyback at the touch is priced with IV x this, as if the touch came now
+  max_days: 7                # the simulation opens mirrors whose bet window ends within this many days

@@ -45,18 +45,18 @@ def cmd_scan(a) -> int:
         write_contracts(a.contracts_out, res.contracts, res.spots, now)
     print(f"contracts {res.stats.get('contracts')} options {res.stats.get('options')} "
           f"hedges {len(res.opportunities)} cross {len(res.cross)} digital {len(res.digital)} "
-          f"ladder {len(res.ladder)} near {len(res.rejected)} "
+          f"ladder {len(res.ladder)} mirror {len(res.mirror)} near {len(res.rejected)} "
           f"api calls {venues.http.calls}")
     for v, h in res.health.items():
         if not h["ok"]:
             print(f"::warning::{v}: {h['error'][:150]}")
-    for o in res.opportunities[:10] + res.cross[:5] + res.digital[:5] + res.ladder[:5]:
+    for o in res.opportunities[:10] + res.cross[:5] + res.digital[:5] + res.ladder[:5] + res.mirror[:5]:
         print(f"  {o.strategy} {o.coin} {o.contract.title[:60]} cap ${o.capital:,.0f} "
               f"min ${o.min_profit:,.2f} APR {o.apr:.0%}")
     send = None if a.notify else print
     kw = {"send": send} if send else {}
     alerted = dispatch(db, res.opportunities + res.cross, cfg, now, **kw)
-    paper = PaperExecutor(db, cfg.paper_capital)
+    paper = PaperExecutor(db, cfg.paper_capital, cfg.sim_early_close, cfg.sim_early_gain)
     if cfg.paper_auto_open:
         for o in alerted:
             paper.open(o, now)
@@ -64,7 +64,7 @@ def cmd_scan(a) -> int:
 
     deals = openable(res)          # the set the page and the channel show (no risky cross direction)
     storage.cache_deals(db, [(o.anchor, o.key, plan_of(o, o.capital)) for o in deals], now)
-    used = [x for o in res.opportunities + res.cross + res.digital + res.ladder
+    used = [x for o in res.opportunities + res.cross + res.digital + res.ladder + res.mirror
             for x in (o.contract, o.other_contract) if x is not None]
     storage.save_rules(db, {c.key: c.rules for c in used}, now)
     if cfg.sim_auto_open:
@@ -72,6 +72,8 @@ def cmd_scan(a) -> int:
 
         opened = sim.open_all(db, deals, now, cfg.sim_max_days, cfg.sim_capital)
         print(f"sim: opened {len(opened)} (deals ending within {cfg.sim_max_days:g} days)")
+        mirrors = sim.open_all(db, res.mirror, now, cfg.mirror_max_days, cfg.sim_capital)
+        print(f"sim: mirror opened {len(mirrors)} (risky, ending within {cfg.mirror_max_days:g} days)")
     tg = None
     if a.notify or a.channel:
         from . import bot, channel

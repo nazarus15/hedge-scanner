@@ -501,6 +501,7 @@ class ScanResult:
     digital: list[Opportunity] = field(default_factory=list)    # R2: digital vs option spread (display only)
     ladder: list[Opportunity] = field(default_factory=list)     # one venue: YES easier + NO harder level
     cross: list[Opportunity] = field(default_factory=list)
+    mirror: list[Opportunity] = field(default_factory=list)     # YES + sold option: risky, simulation only
     health: dict[str, dict] = field(default_factory=dict)  # venue -> {"ok", "n", "error"}
     spots: dict[str, float] = field(default_factory=dict)
     contracts: list[Contract] = field(default_factory=list)
@@ -638,6 +639,14 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     from .ladder import ladder
     res.ladder = [o for o in ladder(res.contracts, venues, cfg, now) if passes(o, f) is None]
     st["ladder"] = len(res.ladder)
+    if getattr(cfg, "mirror_enabled", False):
+        from .mirror import scan as mirror_scan
+        try:
+            res.mirror = [o for o in mirror_scan(cfg, venues, res.contracts, res.options, res.spots, now)
+                          if passes(o, f) is None]
+        except Exception as e:  # noqa: BLE001 - the risky extra must not stop the scan
+            log.warning("mirror: %s", e)
+    st["mirror"] = len(res.mirror)
     gaps.sort(key=lambda g: -g["ratio"])
     st["vol_gaps"] = gaps[:12] + [g for g in gaps[-12:] if g not in gaps[:12]]   # both ends
     res.stats = st

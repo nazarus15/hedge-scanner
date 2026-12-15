@@ -15,6 +15,7 @@ from typing import Protocol
 from . import storage
 from .fees import option_fee
 from .models import TOUCH_DOWN, Opportunity
+from .pricing import bs_price
 
 TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
@@ -48,6 +49,10 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         "filled": {leg: o.execution != "maker" or (o.leg_exec or {}).get(leg) == "market"
                    for leg in ("bet", "opt")},
     }
+    if o.strategy == "mirror_hedge":
+        # per coin: the bid it was sold at, the worst buyback modelled at the touch; margin scales with q
+        p["mirror"] = {"bid": o.premium / o.option_qty if o.option_qty else 0.0, "buyback": o.buyback,
+                       "margin": o.margin * s, "iv": o.option_iv}
     if o.option:
         p["option"] = {"venue": o.option.venue, "instrument": o.option.instrument, "key": o.option.key,
                        "opt_type": o.option.opt_type, "strike": o.option.strike,
@@ -95,6 +100,8 @@ class Executor(Protocol):
 class PaperExecutor:
     db: object
     capital: float = 1000.0
+    early_close: bool = True       # simulations: close early when closing now beats the plan (see _early)
+    early_gain: float = 0.0        # ... by more than this many USD
 
     def open(self, o: Opportunity, now: datetime | None = None) -> int | None:
         if storage.has_position(self.db, o.key):
@@ -132,6 +139,8 @@ class PaperExecutor:
                 ev = None
                 storage.update_position(self.db, row["id"], event=f"monitor error: {e}"[:200], now=now)
             manual = (row["source"] if "source" in row.keys() else "auto") == "manual"
+            if not ev and self.early_close and row["source"] == "sim":
+                ev = self._early(row, p, now)
             if manual:
                 now_row = storage.get_position(self.db, row["id"])
                 val = now_row["mtm"] if now_row["status"] in ("open", "pending") else now_row["pnl"]
@@ -213,6 +222,8 @@ class PaperExecutor:
 
         if p["strategy"] == "digital_spread":
             return self._digital(row, p, st, options, spot, now)
+        if p["strategy"] == "mirror_hedge":
+            return self._mirror(row, p, st, options, spot, now)
 
         if "other" in p:              # cross_venue and ladder: YES on one market + NO on another
             if not st["closed"] or st["yes_won"] is None:
@@ -266,6 +277,68 @@ class PaperExecutor:
                 storage.update_position(self.db, pid, event="near", now=now)
                 return (f"⚠️ paper {title}: ціна {spot:g} за {dist:.1%} від бар'єра {lvl:g} — "
                         f"готуйся продати опціон (H* = {p['recovery_level']:.6g})")
+        return None
+
+    def _early(self, row, p: dict, now: datetime) -> str | None:
+        """Simulation: if selling both legs now (at this scan's bids, minus exit fees estimated as the entry
+        fees) gives more than the plan's guaranteed minimum, close now: more money, sooner, no tail risk."""
+        cur = storage.get_position(self.db, row["id"])
+        if cur["status"] != "open" or cur["mtm"] is None:
+            return None
+        exit_fees = sum(lg.get("est_fee_usd") or 0.0 for lg in p["legs"])
+        now_val = cur["mtm"] - exit_fees
+        plan = p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"]))
+        if now_val <= 0 or now_val <= plan + self.early_gain:
+            return None
+        storage.update_position(self.db, row["id"], status="early", pnl=now_val, now=now,
+                                event=f"early close: ${now_val:.2f} now vs plan ${plan:.2f}")
+        return (f"📄 sim #{row['id']} {p['coin']} {p['contract']['title']}: закрито достроково — "
+                f"${now_val:+.2f} зараз проти плану ${plan:+.2f}")
+
+    def _mirror(self, row, p: dict, st: dict, options: dict, spot, now: datetime) -> str | None:
+        """YES + sold option: touched -> buy the option back at the ask of this scan; the option expired
+        untouched -> it settles at its intrinsic value on the spot (estimate); marked as YES bid - buyback."""
+        pid, n, q, opt, m = row["id"], p["n"], p["q"], p["option"], p["mirror"]
+        title = f"#{pid} {p['coin']} {p['contract']['title']}"
+        yes = p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"]
+        kept = q * m["bid"] - p["legs"][1]["est_fee_usd"]
+        k, call = opt["strike"], opt["opt_type"] == "call"
+        expired = datetime.fromisoformat(opt["expiry"]) <= now
+        if expired and m.get("settled") is None and spot:
+            m["settled"] = q * (max(spot - k, 0.0) if call else max(k - spot, 0.0))
+            storage.update_plan(self.db, pid, p)
+            storage.update_position(self.db, pid, now=now,
+                                    event=f"option expired: short settled ${m['settled']:.2f} "
+                                          f"at spot {spot:g}")
+        oq = options.get(opt["key"])
+        px = spot or p["contract"]["level"]
+
+        def back() -> float | None:          # what closing the short costs now, fees included
+            if expired:
+                return m.get("settled")
+            ask = oq.ask if oq and oq.ask else None
+            if ask is None:
+                t = (datetime.fromisoformat(opt["expiry"]) - now).total_seconds() / (365.0 * 86400.0)
+                ask = bs_price(opt["opt_type"], px, k, t, m.get("iv") or 0.6)
+            return q * (ask + option_fee(ask, px, 1.0, opt["fee_rate"], opt["fee_cap"]))
+
+        touched = st["yes_won"] is True or (not st["closed"] and (st.get("yes_bid") or 0) >= TOUCHED_YES_BID)
+        if touched:
+            cost = back() or 0.0
+            pnl = n - yes + kept - cost
+            storage.update_position(self.db, pid, status="touched", pnl=pnl, now=now,
+                                    event=f"touched: short option closed for ${cost:.2f}")
+            return (f"📄 sim {title}: ТОРКНУЛОСЬ — YES виграв, опціон викуплено за ${cost:,.2f}, "
+                    f"P&L ${pnl:+.2f} (план B ${p['profit_touched']:+.2f})")
+        if st["closed"] and st["yes_won"] is False:
+            pnl = kept - yes - (back() or 0.0)
+            storage.update_position(self.db, pid, status="not_touched", pnl=pnl, event="resolved NO", now=now)
+            return f"📄 sim {title}: не торкнулось, премія лишилась, P&L ${pnl:+.2f}"
+        cost = back()
+        if cost is None or st.get("yes_bid") is None:
+            return None
+        mtm = n * st["yes_bid"] - yes + kept - cost
+        storage.update_position(self.db, pid, mtm=mtm, now=now)
         return None
 
     def _digital(self, row, p: dict, st: dict, options: dict, spot, now: datetime) -> str | None:

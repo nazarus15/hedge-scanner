@@ -137,6 +137,26 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
             chk, final = bet + out["option"]["payoff"] - cap, not out["option"]["estimate"]
             final = final or now - _t(opt["expiry"]) > timedelta(days=2)
             lines.append(f"Ставка {side}: біржа {'Yes' if won else 'No'} → ${bet:,.2f}.")
+    elif strategy == "mirror_hedge":
+        eng = row["pnl"] or 0.0
+        if won is not None:
+            if row["status"] == "touched":
+                chk, final = (eng, True) if won else (eng - n, True)
+                if not won:
+                    notes.append("Скринер вважав ринок торкнутим (YES bid ≥ 0,98), але біржа розрахувала No: "
+                                 "YES не заплатив — P&L менший.")
+            else:
+                m = plan.get("mirror") or {}
+                kept = q * m.get("bid", 0.0) - plan["legs"][1]["est_fee_usd"]
+                yes = plan["legs"][0]["est_cost_usd"] + plan["legs"][0]["est_fee_usd"]
+                short = out["option"]["payoff"] if settle is not None else (m.get("settled") or 0.0)
+                chk = n * float(won) + kept - yes - short
+                if won:
+                    notes.append("Скринер не бачив торкання, а біржа розрахувала Yes: YES заплатив $1 — "
+                                 "P&L більший (опціон не викуповувався).")
+                if settle is not None:
+                    lines.append(f"Проданий опціон на експірації: −${short:,.2f}.")
+                final = settle is not None or not exp_before
     elif "other" in plan:
         o = plan["other"]
         st2 = src.status(o["venue"], o["market_id"])

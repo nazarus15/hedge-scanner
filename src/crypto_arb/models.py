@@ -157,6 +157,10 @@ class Opportunity:
     short_option: OptionQuote | None = None   # digital_spread: the sold leg of the vertical spread
     reject: str = ""               # why it failed the filters (rejected list only)
     since: str | None = None        # ISO time of the first scan in the current unbroken run of scans
+    # mirror_hedge (mirror.py): premium received for the sold option, its worst buyback $/coin, margin est.
+    premium: float = 0.0
+    buyback: float = 0.0
+    margin: float = 0.0
 
     @property
     def capital(self) -> float:

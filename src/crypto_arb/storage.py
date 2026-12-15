@@ -75,12 +75,14 @@ def save_run(db: sqlite3.Connection, res) -> int:
         q = "SELECT key, data FROM opportunities WHERE run_id = ? AND passed = 1"
         for r in db.execute(q, (prev["id"],)):
             since[r["key"]] = json.loads(r["data"]).get("since") or prev["ts"]
-    for o in res.opportunities + res.cross + getattr(res, "digital", []) + getattr(res, "ladder", []):
+    for o in (res.opportunities + res.cross + getattr(res, "digital", []) + getattr(res, "ladder", [])
+              + getattr(res, "mirror", [])):
         o.since = since.get(o.key) or iso(res.started)
     cur = db.execute("INSERT INTO runs(ts, stats, health, spots) VALUES (?,?,?,?)",
                      (iso(res.started), dumps(res.stats), dumps(res.health), dumps(res.spots)))
     run_id = cur.lastrowid
-    good = res.opportunities + res.cross + getattr(res, "digital", []) + getattr(res, "ladder", [])
+    good = (res.opportunities + res.cross + getattr(res, "digital", []) + getattr(res, "ladder", [])
+            + getattr(res, "mirror", []))
     rows = [(o, 1) for o in good] + [(o, 0) for o in res.rejected]
     for o, passed in rows:
         db.execute("INSERT OR REPLACE INTO opportunities VALUES (?,?,?,?,?,?,?,?,?)",
@@ -168,7 +170,8 @@ def lifetimes(db: sqlite3.Connection, days: float = 3.0) -> dict:
         return {"n": 0}
     pos = {rid: i for i, (rid, _) in enumerate(runs)}
     seen: dict[str, list[int]] = {}
-    q = "SELECT run_id, key FROM opportunities WHERE passed = 1 AND run_id >= ?"
+    q = ("SELECT run_id, key FROM opportunities WHERE passed = 1 AND strategy != 'mirror_hedge' "
+         "AND run_id >= ?")
     for r in db.execute(q, (runs[0][0],)):
         if r["run_id"] in pos:
             seen.setdefault(r["key"], []).append(pos[r["run_id"]])
@@ -196,7 +199,8 @@ def history(db: sqlite3.Connection, days: float = 7.0) -> list[sqlite3.Row]:
     cutoff = iso(datetime.now(UTC) - timedelta(days=days))
     return db.execute(
         "SELECT r.ts, r.stats, SUM(o.passed) AS n, MAX(CASE WHEN o.passed=1 THEN o.apr END) AS best "
-        "FROM runs r LEFT JOIN opportunities o ON o.run_id = r.id WHERE r.ts >= ? "
+        "FROM runs r LEFT JOIN opportunities o ON o.run_id = r.id AND o.strategy != 'mirror_hedge' "
+        "WHERE r.ts >= ? "
         "GROUP BY r.id ORDER BY r.id DESC LIMIT 200", (cutoff,)).fetchall()
 
 
