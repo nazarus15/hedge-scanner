@@ -53,4 +53,6 @@ ignore = ["PLR0913", "PLR2004"]
 "src/crypto_arb/nav.py" = ["E501"]  # the navigation: CSS and JS lines
 "tests/test_crypto_arb_scenarios.py" = ["E501"]  # one record per line
 "tests/test_crypto_arb_mirror.py" = ["E501"]  # one case per line
+"tests/test_crypto_arb_audit.py" = ["E501"]  # one case per line
+"src/crypto_arb/audit.py" = ["E501"]  # the report texts
 "src/crypto_arb/rules.py" = ["E501"]  # the owner-facing texts of each check

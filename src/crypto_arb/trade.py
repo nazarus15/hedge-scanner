@@ -14,7 +14,7 @@ import json
 from datetime import UTC, datetime
 from html import escape
 
-from . import nav, rules, scenarios, storage, tracking
+from . import audit, nav, rules, scenarios, storage, tracking
 from .models import option_url
 
 REPO = "nazarus15/hedge-scanner"
@@ -94,7 +94,7 @@ def page(d: dict) -> str:
     blob = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Мої угоди · Crypto arb</title>
-{FONTS}<style>{CSS}{TRADE_CSS}{nav.CSS}</style></head><body>
+{FONTS}<style>{CSS}{TRADE_CSS}{nav.CSS}{audit.CSS}</style></head><body>
 {nav.bar("mine", d.get("nav"), "<span class=chip id=upd></span><button class='chip set' onclick=settings()>⚙ Доступ</button>")}
 <main><div id=toast></div><div id=app></div>
 <p class=foot>Трекінг, не торгівля: інструмент нічого не купує і не продає. Рішення і виконання — вручну.</p>
@@ -117,8 +117,11 @@ def checks(db, now: datetime | None = None) -> dict:
     for r in storage.my_positions(db, 500):
         p = json.loads(r["plan"])
         live = r["status"] in tracking.LIVE
+        v = json.loads(r["verify"]) if r["verify"] else None
         out[f"p{r['id']}"] = {"checks": rules.check(p, None, spots.get(p["coin"]) if live else None, now),
-                              "verify": json.loads(r["verify"]) if r["verify"] else None, "scen": _scen(p)}
+                              "verify": v, "scen": _scen(p),
+                              "audit": None if live or r["status"] == "cancelled" else
+                              audit.report(r, p, storage.get_marks(db, r["id"]), v)}
     return out
 
 
@@ -314,6 +317,7 @@ $('#app').innerHTML=(v==='d'?viewDeal(decodeURIComponent(id)):v==='p'?viewPos(de
 const ICO={ok:'✅',info:'ℹ️',warn:'⚠️',risk:'⛔'};let CH=null;
 function cond(k){if(!CH)return`<div class=panel><p class=note>Завантажую перевірку умов…</p></div>`;const c=CH[k];if(!c)return'';let h='';const v=c.verify;
 if(v)h+=`<div class=panel><h3>Перевірка розрахунку · ${esc(v.verdict)}</h3><ul class=checks>${(v.lines||[]).map(x=>`<li>${esc(x)}</li>`).join('')}${(v.notes||[]).map(x=>`<li class=warn>${esc(x)}</li>`).join('')}</ul><p class=note>Перевірено ${dt(v.ts)}</p></div>`;
+const a=c.audit;if(a)h+=`<div class=panel><h3>Статистика угоди</h3><div class=au-grid>${a.stats.map(x=>`<div class=au-s><div class=l>${esc(x[0])}</div><div class="v ${x[2]}">${esc(x[1])}</div></div>`).join('')}</div></div><div class=panel><h3>Аналітика: що сталося і чому</h3><ol class=story>${a.story.map(x=>`<li>${esc(x)}</li>`).join('')}</ol></div><div class=panel><h3>Перевірки відкриття і закриття ${a.icon}</h3><ul class=checks>${a.checks.map(x=>`<li class=${x.lvl}><b>${ICO[x.lvl]} ${esc(x.title)}</b> ${esc(x.text)}</li>`).join('')}</ul></div>`;
 if(c.scen&&c.scen.rows.length)h+=`<div class=panel><h3>Сценарії закриття · на $${c.scen.cap.toFixed(0)}</h3><table class=scen>${c.scen.rows.map(x=>`<tr><td>${x.icon}</td><td>${esc(x.name)}<div class=note>${esc(x.note)}</div></td><td class="num ${x.pnl>0?'pos':x.pnl<0?'neg':''}">${sgn(x.pnl)}${x.hi!=null?' … '+sgn(x.hi):''}</td></tr>`).join('')}</table><p class=note>Сума пропорційна вкладеному капіталу.</p></div>`;
 const n={risk:0,warn:0};c.checks.forEach(x=>{if(x.lvl in n)n[x.lvl]++});
 return h+`<div class=panel><h3>Умови і правила · ${n.risk} ризиків, ${n.warn} застережень</h3><ul class=checks>${c.checks.map(x=>`<li class=${x.lvl}><b>${ICO[x.lvl]} ${esc(x.title)}</b> ${esc(x.text)}</li>`).join('')}</ul></div>`}

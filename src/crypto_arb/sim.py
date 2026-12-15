@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 
-from . import nav, rules, storage
+from . import audit, nav, rules, storage
 from .execution import plan_of
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
@@ -100,7 +100,7 @@ def _verify_html(v: dict | None) -> str:
             f"</small></h4><ul class=checks>{lines}{notes}</ul>")
 
 
-def _row(r, now: datetime, spots: dict) -> str:
+def _row(r, now: datetime, spots: dict, db=None) -> str:
     p = json.loads(r["plan"])
     c = p["contract"]
     v = json.loads(r["verify"]) if r["verify"] else None
@@ -116,6 +116,8 @@ def _row(r, now: datetime, spots: dict) -> str:
               f"{escape(c['title'])}</a> · {escape(second)}</p>"
               f"<p class=muted>Капітал ${p['capital']:,.2f} · не торкн. {_usd(p['profit_not_touched'])} · "
               f"торкн. {_usd(p['profit_touched'])} · гарантовано {_usd(p.get('min_profit'))}</p>"
+              + (audit.html(audit.report(r, p, storage.get_marks(db, r["id"]) if db else [], v))
+                 if r["status"] not in ("open", "pending", "cancelled") else "")
               + (_verify_html(v) if r["status"] not in ("open", "pending", "cancelled") else "")
               + f"<h4>Умови угоди {sm['icon']} <small class=muted>{sm['risk']} ризиків, {sm['warn']} застережень"
               f"</small></h4>{rules.html(checks)}"
@@ -205,11 +207,11 @@ def page(db, now: datetime | None = None) -> str:
     def table(rs, empty):
         if not rs:
             return f"<p class=muted>{empty}</p>"
-        return f"<div class=tbl><table>{HEAD}{''.join(_row(r, now, spots) for r in rs)}</table></div>"
+        return f"<div class=tbl><table>{HEAD}{''.join(_row(r, now, spots, db) for r in rs)}</table></div>"
 
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Симуляція · Crypto arb</title>
-{FONTS}<style>{CSS}{nav.CSS}</style><script>{JS}{nav.JS}</script></head><body>
+{FONTS}<style>{CSS}{nav.CSS}{audit.CSS}</style><script>{JS}{nav.JS}</script></head><body>
 {nav.bar("sim", nav.counts(db))}{nav.sections([("sec-open", "Відкриті", len(live)), ("sec-closed", "Закриті", len(done)), ("sec-mirror", "Дзеркальний хедж ⚠️", len(ms))])}
 <main><h2 class=ptitle>Автовідкриття · симуляція угод до 7 днів</h2>
 <p class=muted>Скринер сам «заходить» у кожну вигідну угоду з дедлайном до 7 днів — на повний обсяг сигналу,

@@ -141,7 +141,7 @@ class PaperExecutor:
             manual = (row["source"] if "source" in row.keys() else "auto") == "manual"
             if not ev and self.early_close and row["source"] == "sim":
                 ev = self._early(row, p, now)
-            if manual:
+            if manual or row["source"] == "sim":       # one mark per scan: the audit reads the path
                 now_row = storage.get_position(self.db, row["id"])
                 val = now_row["mtm"] if now_row["status"] in ("open", "pending") else now_row["pnl"]
                 storage.add_mark(self.db, row["id"], now, val, res.spots.get(p["coin"]),

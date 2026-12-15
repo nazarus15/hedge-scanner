@@ -19,6 +19,8 @@ class Filters:
     max_uncovered_days: float = 3.0
     max_uncovered_frac: float = 0.07        # long bets: the gap may also be up to 7 % of the time left
     min_days_left: float = 0.25
+    min_option_hours: float = 6.0           # the hedge option must live at least this long after the entry
+    min_cover_frac: float = 0.5             # ... and cover at least this share of the bet's remaining window
     max_option_spread: float = 0.35
     min_barrier_distance: float = 0.005
     max_strike_distance: float = 0.6

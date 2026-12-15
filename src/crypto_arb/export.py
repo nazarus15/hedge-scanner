@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import nav, rules, scenarios, storage
+from . import audit, nav, rules, scenarios, storage
 from .channel import safe_cross
 from .models import option_url
 
@@ -595,6 +595,12 @@ def _paper_rows(db) -> str:
         inst = (p.get("option") or p.get("other") or {}).get("instrument") or (p.get("other") or {}).get("title", "")
         events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in json.loads(r["events"] or "[]"))
         detail = _plan(p) + (f"<ul>{events}</ul>" if events else "<p class=muted>Подій ще немає.</p>")
+        if r["status"] not in ("open", "pending", "cancelled"):
+            try:
+                v = json.loads(r["verify"]) if "verify" in r.keys() and r["verify"] else None
+                detail = audit.html(audit.report(r, p, storage.get_marks(db, r["id"]), v)) + detail
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                pass                       # an old record without the fields: the plan and events only
         rows.append(_row(
             f"<td>#{r['id']}</td><td class=l>{escape(p['coin'])} {escape(p['contract']['title'])}<br>"
             f"<small>{escape(inst)}</small></td><td>{_ts(r['opened'])}</td><td>{escape(r['status'])}</td>"

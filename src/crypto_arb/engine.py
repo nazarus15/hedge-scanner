@@ -212,16 +212,22 @@ def option_matches(c: Contract, o: OptionQuote, f: Filters, now: datetime | None
     gap_days = (c.window_end - o.expiry).total_seconds() / 86400.0
     if gap_days > max_gap_days(c, f, now):
         return False
+    # an option about to expire covers nothing (15.12, paper #50: it expired 2 min after the entry)
+    now = now or datetime.now(UTC)
+    life = (o.expiry - now).total_seconds()
+    left = (c.window_end - now).total_seconds()
+    if life < f.min_option_hours * 3600.0 or (left > 0 and life / left < f.min_cover_frac):
+        return False
     return not (o.bid and (o.ask - o.bid) / o.ask > f.max_option_spread)
 
 
 def candidates(c: Contract, options: list[OptionQuote], f: Filters,
-               execution: str = "taker") -> list[tuple[float, OptionQuote]]:
+               execution: str = "taker", now: datetime | None = None) -> list[tuple[float, OptionQuote]]:
     """Best options for a contract by top-of-book edge (positive only), at most f.candidates_per_contract,
     with at most one expiry per strike (the earliest covering one is usually the cheapest)."""
     scored = []
     for o in options:
-        if not option_matches(c, o, f):
+        if not option_matches(c, o, f, now):
             continue
         if execution == "maker":    # limits where realistic, market otherwise; or both legs at market
             es = [x for x in (smart_edge(c, o, f), top_edge(c, o)) if x is not None]
@@ -585,7 +591,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
         for c in contracts:
             if contract_ok(c, spot, f, now):
                 continue
-            cands = candidates(c, options, f, cfg.execution)
+            cands = candidates(c, options, f, cfg.execution, now)
             st["pairs_checked"] += 1
             if not cands:
                 continue
