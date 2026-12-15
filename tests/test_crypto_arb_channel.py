@@ -59,8 +59,10 @@ def test_new_deal_is_posted_once(tmp_path):
     channel.run(db, empty, NOW, tg)                       # first run: digest "нічого"
     assert "жодна" in tg.sent[0]
     res = _res()
+    storage.meta_set(db, "bot_username", "arb_bot")
     out = channel.run(db, res, NOW + timedelta(minutes=5), tg)
     assert out["new"] == 1 and tg.sent[-1].startswith("🆕 Нова зв'язка")
+    assert f'href="https://t.me/arb_bot?start=e_{res.opportunities[0].anchor}">✅ Я зайшов' in tg.sent[-1]
     out = channel.run(db, res, NOW + timedelta(minutes=10), tg)
     assert out["new"] == 0
     # gone for longer than the window, then back: new again

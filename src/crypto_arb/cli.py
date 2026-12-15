@@ -21,7 +21,7 @@ from .config import DEFAULT_CONFIG, Filters, load
 def cmd_scan(a) -> int:
     from .alerts import dispatch, send_events
     from .engine import scan
-    from .execution import PaperExecutor
+    from .execution import PaperExecutor, plan_of
     from .feed import Feed, write_contracts
     from .venues import LiveVenues
 
@@ -55,8 +55,24 @@ def cmd_scan(a) -> int:
     if cfg.paper_auto_open:
         for o in alerted:
             paper.open(o, now)
+    deals = res.opportunities + res.cross + res.digital + res.ladder
+    storage.cache_deals(db, [(o.anchor, o.key, plan_of(o, o.capital)) for o in deals], now)
+    tg = None
+    if a.notify or a.channel:
+        from . import bot, channel
+
+        tg = channel.Telegram(os.getenv("TELEGRAM_BOT_TOKEN"), None)
+        try:
+            print(f"bot: {bot.poll(db, tg, now)} commands")
+        except Exception as e:  # noqa: BLE001 - the bot must not lose the scan
+            print(f"::warning::bot: {e}")
     events = paper.monitor(res, venues, now)
     send_events(events, **kw)
+    if tg is not None:
+        try:
+            bot.notify(db, tg, paper.manual, now)
+        except Exception as e:  # noqa: BLE001
+            print(f"::warning::bot notify: {e}")
     if a.channel:
         from . import channel
 

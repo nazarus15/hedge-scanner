@@ -73,6 +73,7 @@ background:var(--panel2);color:var(--mute);border:1px solid var(--line);margin-l
 .apr{font-weight:600}
 .empty{padding:18px;color:var(--mute);text-align:center}
 .steps{margin:0 0 12px;padding-left:18px}.steps li{margin:2px 0}
+a.cp.go{margin-left:6px;text-decoration:none;color:var(--good);border-color:var(--good)}
 .cp{font:inherit;font-size:12px;cursor:pointer;background:var(--panel2);color:var(--fg);border:1px solid var(--line);
 border-radius:6px;padding:3px 10px;margin-bottom:10px}
 .books{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
@@ -365,7 +366,18 @@ def _trow(o: dict, cells: str, steps: list[str], detail: str, ncols: int) -> str
             f"data-plan='{escape(head + chr(10) + unescape(plain), quote=True)}' onclick='tg(this,event)'>"
             f"{cells}<td class=tg>▸</td></tr>"
             f"<tr class=det hidden><td colspan={ncols + 1}><ol class=steps>{lis}</ol>"
-            f"<button class=cp onclick='cp(this)'>Копіювати план</button>{detail}</td></tr>")
+            f"<button class=cp onclick='cp(this)'>Копіювати план</button>{_enter(anchor)}{detail}</td></tr>")
+
+
+ENTER: str | None = None     # "https://t.me/<bot>?start=e_", set by render() once the bot's name is known
+
+
+def _enter(anchor: str) -> str:
+    """'I entered' button: opens the bot, which then tracks this deal as the owner's position."""
+    if not ENTER or not anchor:
+        return ""
+    return (f"<a class='cp go' href='{escape(ENTER + anchor, quote=True)}' target=_blank rel=noopener "
+            "title='Відкриє бота: він відстежуватиме цю угоду як твою'>✅ Я зайшов</a>")
 
 
 TIPS = {
@@ -546,6 +558,38 @@ def _paper_rows(db) -> str:
     return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>" if rows else "<p class=muted>Ще немає.</p>"
 
 
+STATUS = {"open": "відкрита", "pending": "очікує", "closed_manual": "закрита вручну", "settled": "розрахована",
+          "cancelled": "скасована"}
+
+
+def _mine_rows(db) -> str:
+    """The owner's own positions ("I entered"): plan vs now, events under each."""
+    rows = []
+    now = datetime.now(UTC)
+    for r in storage.my_positions(db):
+        p = json.loads(r["plan"])
+        live = r["status"] in ("open", "pending")
+        val = r["mtm"] if live else r["pnl"]
+        plan = p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"]))
+        left = (datetime.fromisoformat(p["contract"]["window_end"]) - now).total_seconds() / 86400
+        events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in json.loads(r["events"] or "[]"))
+        detail = _plan(p) + (f"<ul>{events}</ul>" if events else "<p class=muted>Подій ще немає.</p>")
+        name = f"{escape(p['coin'])} {_arrow(p['contract'])}{p['contract']['level']:,.6g}"
+        link = f"<a href='#{escape(p['anchor'])}'>{name}</a>" if p.get("anchor") else name
+        rows.append(_row(
+            f"<td>#{r['id']}</td><td class=l>{link}<div class=sub>{escape(p['strategy'])}</div></td>"
+            f"<td>{_ts(r['opened'])}</td><td>{_f(p['capital'], '${:,.0f}')}</td>"
+            f"<td class=good>{_money(plan)}</td><td class={_cls(val)}><b>{_f(val, '${:+,.2f}')}</b></td>"
+            f"<td>{escape(STATUS.get(r['status'], r['status']))}</td>"
+            f"<td>{_left(left) if live and left > 0 else '—'}</td>", detail, 8))
+    if not rows:
+        return ""
+    head = ("<tr><th>#</th><th class=l>Угода</th><th>Зайшов</th><th>Капітал</th><th>План</th>"
+            "<th title='поточна оцінка закриття (live) або результат'>Зараз</th><th>Статус</th><th>Строк</th>"
+            "<th></th></tr>")
+    return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>"
+
+
 def _ago(ts: str) -> str:
     m = (datetime.now(UTC) - datetime.fromisoformat(ts)).total_seconds() / 60.0
     return "щойно" if m < 1 else f"{m:.0f} хв тому" if m < 120 else f"{m / 60:.0f} год тому"
@@ -580,6 +624,10 @@ YES легшої + NO важчої платять щонайменше $1.</p>
 
 
 def render(db) -> str:
+    global ENTER  # noqa: PLW0603 - one page per process
+    from .bot import enter_url
+
+    ENTER = enter_url(db)
     run = storage.last_run(db)
     head = "<span class=chip>ще не було сканування</span>"
     body = ""
@@ -632,7 +680,11 @@ def render(db) -> str:
                 "<div class=tbl><table><tr><th class=l>Джерело</th><th>Записів</th><th>Час</th><th class=l>Стан</th>"
                 f"</tr>{src_rows}</table></div><h4>Останні сканування</h4><div class=tbl><table><tr>"
                 f"<th class=l>Час</th><th>Угод</th><th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>")
+        mine = _mine_rows(db)
+        nmine = sum(1 for r in storage.my_positions(db) if r["status"] in ("open", "pending"))
         body = (ticker + kpis + bar
+                + (_section("Мої угоди", "ті, де натиснуто «✅ Я зайшов» · оновлюються кожен скан", nmine, mine)
+                   if mine else "")
                 + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges))
                 + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross))
                 + (_section("Драбина рівнів", "один майданчик: легша подія дешевша за важчу", len(ladder),

@@ -25,7 +25,11 @@ CREATE TABLE IF NOT EXISTS paper_positions (
   id INTEGER PRIMARY KEY, key TEXT NOT NULL, opened TEXT NOT NULL, status TEXT NOT NULL,
   plan TEXT NOT NULL, closed TEXT, pnl REAL, mtm REAL, events TEXT DEFAULT '[]'
 );
+CREATE TABLE IF NOT EXISTS deals (anchor TEXT PRIMARY KEY, ts TEXT NOT NULL, key TEXT, plan TEXT NOT NULL);
 """
+# columns added after the first release (sqlite has no ADD COLUMN IF NOT EXISTS)
+MIGRATIONS = [("paper_positions", "source", "TEXT DEFAULT 'auto'"),   # auto | manual (the owner entered it)
+              ("paper_positions", "chat_id", "TEXT")]
 
 
 def iso(dt: datetime) -> str:
@@ -37,6 +41,9 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     db = sqlite3.connect(str(path))
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    for table, col, decl in MIGRATIONS:
+        if col not in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     return db
 
 
@@ -182,13 +189,38 @@ def history(db: sqlite3.Connection, days: float = 7.0) -> list[sqlite3.Row]:
 
 # ---------- paper positions ----------
 
+def cache_deals(db: sqlite3.Connection, items: list[tuple[str, str, dict]], now: datetime,
+                keep_hours: float = 48.0) -> None:
+    """(anchor, key, full-size plan) of every deal shown now: "I entered" works after the deal is gone."""
+    for anchor, key, plan in items:
+        db.execute("INSERT OR REPLACE INTO deals(anchor, ts, key, plan) VALUES (?,?,?,?)",
+                   (anchor, iso(now), key, dumps(plan)))
+    db.execute("DELETE FROM deals WHERE ts < ?", (iso(now - timedelta(hours=keep_hours)),))
+    db.commit()
+
+
+def get_deal(db: sqlite3.Connection, anchor: str) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM deals WHERE anchor = ?", (anchor,)).fetchone()
+
+
+def my_positions(db: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
+    return db.execute("SELECT * FROM paper_positions WHERE source = 'manual' ORDER BY id DESC LIMIT ?",
+                      (limit,)).fetchall()
+
+
+def get_position(db: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM paper_positions WHERE id = ?", (pid,)).fetchone()
+
+
 def open_positions(db: sqlite3.Connection) -> list[sqlite3.Row]:
     return db.execute("SELECT * FROM paper_positions WHERE status IN ('open', 'pending') "
                       "ORDER BY id").fetchall()
 
 
 def all_positions(db: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]:
-    return db.execute("SELECT * FROM paper_positions ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    """Auto paper positions (opened by the scanner itself)."""
+    return db.execute("SELECT * FROM paper_positions WHERE COALESCE(source, 'auto') = 'auto' "
+                      "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
 
 
 def has_position(db: sqlite3.Connection, key: str) -> bool:
@@ -196,9 +228,10 @@ def has_position(db: sqlite3.Connection, key: str) -> bool:
                       (key,)).fetchone() is not None
 
 
-def insert_position(db: sqlite3.Connection, key: str, plan: dict, now: datetime, status: str = "open") -> int:
-    cur = db.execute("INSERT INTO paper_positions(key, opened, status, plan) VALUES (?,?,?,?)",
-                     (key, iso(now), status, dumps(plan)))
+def insert_position(db: sqlite3.Connection, key: str, plan: dict, now: datetime, status: str = "open",  # noqa: PLR0917
+                    source: str = "auto", chat_id: str | None = None) -> int:
+    cur = db.execute("INSERT INTO paper_positions(key, opened, status, plan, source, chat_id) "
+                     "VALUES (?,?,?,?,?,?)", (key, iso(now), status, dumps(plan), source, chat_id))
     db.commit()
     return cur.lastrowid
 

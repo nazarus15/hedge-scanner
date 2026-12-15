@@ -32,7 +32,8 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
                      "title": c.title, "url": c.url},
         "n": o.n_contracts * s, "q": o.option_qty * s, "capital": o.capital * s,
         "profit_not_touched": o.profit_not_touched * s, "profit_touched": o.profit_touched * s,
-        "apr": o.apr, "recovery_level": o.recovery_level,
+        "apr": o.apr, "recovery_level": o.recovery_level, "min_profit": o.min_profit * s,
+        "anchor": o.anchor, "days": o.days,
         "legs": [dict(leg.__dict__, qty=leg.qty * s, est_cost_usd=leg.est_cost_usd * s,
                       est_fee_usd=leg.est_fee_usd * s) for leg in o.legs],
         "exits": [e.__dict__ for e in o.exits],
@@ -50,11 +51,32 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
                        "opt_type": o.option.opt_type, "strike": o.option.strike,
                        "expiry": storage.iso(o.option.expiry), "fee_rate": o.option.fee_rate,
                        "fee_cap": o.option.fee_cap}
+    if o.short_option:
+        sh = o.short_option
+        p["short"] = {"venue": sh.venue, "instrument": sh.instrument, "key": sh.key, "opt_type": sh.opt_type,
+                      "strike": sh.strike, "fee_rate": sh.fee_rate, "fee_cap": sh.fee_cap}
     if o.other_contract:
         oc = o.other_contract
         p["other"] = {"venue": oc.venue, "market_id": oc.market_id, "key": oc.key, "title": oc.title,
                       "url": oc.url}
     return p
+
+
+def scale_plan(p: dict, capital: float) -> dict:
+    """The same plan for another amount (down only: the books shown held no more)."""
+    s = min(1.0, capital / p["capital"]) if p["capital"] > 0 else 0.0
+    q = dict(p, scale=p.get("scale", 1.0) * s, n=p["n"] * s, q=p["q"] * s, capital=p["capital"] * s,
+             profit_not_touched=p["profit_not_touched"] * s, profit_touched=p["profit_touched"] * s,
+             min_profit=p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"])) * s)
+    q["legs"] = [dict(lg, qty=lg["qty"] * s, est_cost_usd=lg["est_cost_usd"] * s,
+                      est_fee_usd=lg["est_fee_usd"] * s) for lg in p["legs"]]
+    return q
+
+
+def for_owner(ev: str) -> str:
+    """A paper event rewritten for a position the owner holds for real: what to do now."""
+    ev = ev.replace("paper ", "")
+    return ev.replace("ТОРКНУЛОСЬ — опціон продано", "ТОРКНУЛОСЬ — продавай опціон зараз; оцінка за bid")
 
 
 class Executor(Protocol):
@@ -74,9 +96,18 @@ class PaperExecutor:
         status = "open" if all(plan["filled"].values()) else "pending"
         return storage.insert_position(self.db, o.key, plan, now or datetime.now(UTC), status)
 
+    def open_manual(self, plan: dict, key: str, now: datetime, chat_id: str | None,  # noqa: PLR0917
+                    capital: float | None = None) -> int:
+        """The owner says they entered this deal: track it from the prices shown (both legs filled)."""
+        p = scale_plan(plan, capital) if capital else dict(plan)
+        p["filled"] = {"bet": True, "opt": True}
+        return storage.insert_position(self.db, key, p, now, "open", source="manual", chat_id=chat_id)
+
     def monitor(self, res, venues, now: datetime | None = None) -> list[str]:
-        """Update every open paper position from this scan's data; returns human events for alerts."""
+        """Update every open paper position from this scan's data; returns human events for alerts.
+        Events of the owner's own positions are also kept in self.manual as (chat_id, text)."""
         now = now or datetime.now(UTC)
+        self.manual: list[tuple[str | None, str]] = []
         contracts = {c.key: c for c in res.contracts}
         options = {o.key: o for o in res.options}
         events = []
@@ -90,7 +121,9 @@ class PaperExecutor:
             except Exception as e:  # noqa: BLE001 - one position must not stop the monitor
                 ev = None
                 storage.update_position(self.db, row["id"], event=f"monitor error: {e}"[:200], now=now)
-            if ev:
+            if ev and (row["source"] if "source" in row.keys() else "auto") == "manual":
+                self.manual.append((row["chat_id"], for_owner(ev)))
+            elif ev:
                 events.append(ev)
         return events
 
@@ -98,7 +131,7 @@ class PaperExecutor:
         """Maker: a resting limit is filled once the market offers at or below it (best ask <= limit)."""
         pid, lim, filled = row["id"], p["limits"], p["filled"]
         title = f"#{pid} {p['coin']} {p['contract']['title']}"
-        cross = p["strategy"] == "cross_venue"
+        cross = "other" in p          # cross_venue and ladder: two prediction markets
         c = contracts.get(p["contract"]["key"])
         if c is None or (c.yes_bid or 0) >= TOUCHED_YES_BID:      # resolved or touched while pending
             if filled["bet"] and not filled["opt"]:
@@ -160,7 +193,10 @@ class PaperExecutor:
         title = f"#{pid} {p['coin']} {p['contract']['title']}"
         st = self._state(p["contract"], contracts, venues)
 
-        if p["strategy"] == "cross_venue":
+        if p["strategy"] == "digital_spread":
+            return self._digital(row, p, st, options, spot, now)
+
+        if "other" in p:              # cross_venue and ladder: YES on one market + NO on another
             if not st["closed"] or st["yes_won"] is None:
                 oc = contracts.get(p["other"]["key"])
                 if not st["closed"] and oc and st.get("yes_bid") is not None and oc.no_bid is not None:
@@ -212,3 +248,29 @@ class PaperExecutor:
                         f"готуйся продати опціон (H* = {p['recovery_level']:.6g})")
         return None
 
+    def _digital(self, row, p: dict, st: dict, options: dict, spot, now: datetime) -> str | None:
+        """R2: marked as bet bid + long bid - short ask; settled at the expiry on the spot (estimate)."""
+        pid, n, q, cap = row["id"], p["n"], p["q"], p["capital"]
+        title = f"#{pid} {p['coin']} {p['contract']['title']}"
+        lo, sh = p["option"], p["short"]
+        side = p["legs"][0]["outcome"]
+        if datetime.fromisoformat(lo["expiry"]) <= now:
+            if not spot:
+                return None
+            x, k_lo, k_sh = p["contract"]["level"], lo["strike"], sh["strike"]
+            bet = n * float(spot < x if side == "NO" else spot >= x)
+            if lo["opt_type"] == "call":
+                spread = q * min(max(spot - k_lo, 0.0), k_sh - k_lo)
+            else:
+                spread = q * min(max(k_lo - spot, 0.0), k_lo - k_sh)
+            pnl = bet + spread - cap
+            storage.update_position(self.db, pid, status="closed", pnl=pnl, now=now,
+                                    event=f"settled (estimate at spot {spot:g})")
+            return f"📄 paper {title}: розрахунок (оцінка за спотом {spot:g}), P&L ${pnl:+.2f}"
+        ol, os_ = options.get(lo["key"]), options.get(sh["key"])
+        if st.get("yes_bid") is None or not (ol and os_ and ol.bid and os_.ask):
+            return None
+        bet_bid = st["yes_bid"] if side == "YES" else 1.0 - (st.get("yes_ask") or st["yes_bid"] + 0.01)
+        mtm = n * bet_bid + q * (ol.bid - os_.ask) - cap
+        storage.update_position(self.db, pid, mtm=mtm, now=now)
+        return None

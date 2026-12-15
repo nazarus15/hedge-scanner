@@ -242,8 +242,11 @@ def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
     hush = quiet(now)
     if hush:
         fresh = []          # night in Kyiv: the morning digest lists them
+    from .bot import enter_url
+
+    enter = enter_url(db)
     for o in fresh[:MAX_NEW_PER_RUN]:
-        if tg.send("🆕 Нова зв'язка\n\n" + format_opportunity(o)):
+        if tg.send("🆕 Нова зв'язка\n\n" + format_opportunity(o, enter)):
             posted["new"] += 1
             announce(db, o)
     if len(fresh) > MAX_NEW_PER_RUN:

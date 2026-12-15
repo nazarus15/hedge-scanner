@@ -110,7 +110,7 @@ def warnings(o: Opportunity) -> list[str]:
     return out
 
 
-def format_opportunity(o: Opportunity) -> str:
+def format_opportunity(o: Opportunity, enter: str | None = None) -> str:
     """A Telegram post (HTML): title, the guaranteed profit, numbered steps, warnings, link, manual line."""
     lines = [title(o),
              f"<b>{_money(o.min_profit)}</b> гарантовано · {_rate(o)}", ""]
@@ -118,7 +118,8 @@ def format_opportunity(o: Opportunity) -> str:
     warn = warnings(o)
     if warn:
         lines += [""] + [f"⚠️ {w}" for w in warn]
-    lines += ["", f"Капітал ${o.capital:,.0f} · {_a(f'{PAGE}#{o.anchor}', 'деталі і стакани')}",
+    lines += ["", f"Капітал ${o.capital:,.0f} · {_a(f'{PAGE}#{o.anchor}', 'деталі і стакани')}"
+              + (f" · {_a(enter + o.anchor, '✅ Я зайшов')}" if enter else ""),
               f"<i>{MANUAL}</i>"]
     return "\n".join(lines)
 
