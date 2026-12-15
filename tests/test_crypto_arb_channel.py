@@ -1,5 +1,6 @@
 """crypto_arb channel: hourly digest, new-deal posts, message splitting, channel discovery (no network)."""
 
+import json
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -149,3 +150,18 @@ def test_outage_alert_after_30_min_and_recovery(tmp_path):
     assert channel.outages(db, bad, NOW + timedelta(minutes=40)) == []        # once per outage
     assert channel.outages(db, good, NOW + timedelta(minutes=45)) == ["✅ kalshi знову працює"]
     assert channel.outages(db, good, NOW + timedelta(minutes=50)) == []
+
+
+def test_outbox_queues_posts_for_after_deploy(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    box = channel.Outbox(FakeTG())
+    channel.run(db, _res(), NOW, box)
+    path = tmp_path / "outbox.json"
+    box.write(str(path))
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["chat_id"] == "@chan" and doc["messages"] and "Зведення" in doc["messages"][0]
+
+
+def test_posts_without_trading_signal_line():
+    msgs = channel.digest(_res().opportunities, NOW)
+    assert "не торговий сигнал" not in msgs[-1] and "Рішення і виконання — вручну" in msgs[-1]

@@ -61,9 +61,13 @@ def cmd_scan(a) -> int:
         from . import channel
 
         try:
-            posted = channel.run(db, res, now, channel.resolve(db, cfg.channel_id),
-                                 cfg.channel_digest_min, cfg.channel_new_window_min)
-            print(f"channel: {posted}")
+            tg = channel.resolve(db, cfg.channel_id)
+            if a.outbox:
+                tg = channel.Outbox(tg)
+            posted = channel.run(db, res, now, tg, cfg.channel_digest_min, cfg.channel_new_window_min)
+            if a.outbox:
+                tg.write(a.outbox)
+            print(f"channel: {posted}" + (f" (queued in {a.outbox})" if a.outbox else ""))
         except Exception as e:  # noqa: BLE001 - posting must not lose the scan
             print(f"::warning::channel: {e}")
     storage.prune(db)
@@ -144,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--db", default=storage.DEFAULT_DB)
     s.add_argument("--notify", action="store_true", help="send Telegram (else print alerts)")
     s.add_argument("--channel", action="store_true", help="post the digest / new deals to the channel")
+    s.add_argument("--outbox", help="queue the channel posts in this JSON file instead of sending them")
     s.add_argument("--feed", default="data/feed.json", help="Bybit/Binance quotes pushed by the owner's PC")
     s.add_argument("--contracts-out", default="data/contracts.json",
                    help="contracts for the PC feed (saved to the data branch)")

@@ -7,12 +7,13 @@ import re
 from datetime import datetime
 from html import escape, unescape
 
-from hedge_scanner.notify import DISCLAIMER, send_telegram
+from hedge_scanner.notify import send_telegram
 
 from . import storage
 from .config import Config
-from .models import TOUCH_DOWN, Opportunity
+from .models import TOUCH_DOWN, Opportunity, option_url
 
+MANUAL = "Рішення і виконання — вручну."   # CLAUDE.md: every alert carries the manual-execution line
 PAGE = "https://nazarus15.github.io/hedge-scanner/arb/"
 
 
@@ -44,6 +45,12 @@ def _rate(o: Opportunity) -> str:
     return f"APR {o.apr:.0%} · {_left(o.days)}" if o.days >= 2 else f"за {_left(o.days)}"
 
 
+def _opt(op) -> str:
+    """Instrument name linked to its page on the venue."""
+    url = option_url(op.venue, op.instrument, op.coin)
+    return _a(url, op.instrument) if url else escape(op.instrument)
+
+
 def _a(url: str, text: str) -> str:
     return f'<a href="{escape(url, quote=True)}">{escape(text)}</a>'
 
@@ -67,9 +74,9 @@ def steps(o: Opportunity) -> list[str]:
     if o.strategy == "digital_spread":
         lo, sh = o.option, o.short_option
         return [f"{o.legs[0].outcome} на {_a(c.url, 'Kalshi')} — {n:,.0f} × {o.cost_bet / n:.3f}",
-                f"купи {lo.opt_type} {escape(lo.instrument)} ({_v(lo.venue)}) — {o.option_qty:g} × "
+                f"купи {lo.opt_type} {_opt(lo)} ({_v(lo.venue)}) — {o.option_qty:g} × "
                 f"${o.legs[1].limit_price:,.2f}",
-                f"продай {sh.opt_type} {escape(sh.instrument)} — {o.option_qty:g} × "
+                f"продай {sh.opt_type} {_opt(sh)} — {o.option_qty:g} × "
                 f"${o.legs[2].limit_price:,.2f}"]
     if o.strategy in ("cross_venue", "ladder"):
         oc = o.other_contract
@@ -81,7 +88,7 @@ def steps(o: Opportunity) -> list[str]:
                 f"{_how(o, 'opt')}"]
     op = o.option
     out = [f"NO на {_a(c.url, _v(c.venue))} — {n:,.2f} × {o.cost_bet / n:.3f} · {_how(o, 'bet')}",
-           f"{op.opt_type} {escape(op.instrument)} ({_v(op.venue)}) — {o.option_qty:g} × "
+           f"{op.opt_type} {_opt(op)} ({_v(op.venue)}) — {o.option_qty:g} × "
            f"${o.cost_option / o.option_qty:,.2f} · {_how(o, 'opt')}"]
     if o.recovery_level:
         sign = "≤" if c.kind == TOUCH_DOWN else "≥"
@@ -112,7 +119,7 @@ def format_opportunity(o: Opportunity) -> str:
     if warn:
         lines += [""] + [f"⚠️ {w}" for w in warn]
     lines += ["", f"Капітал ${o.capital:,.0f} · {_a(f'{PAGE}#{o.anchor}', 'деталі і стакани')}",
-              f"<i>{DISCLAIMER}</i>"]
+              f"<i>{MANUAL}</i>"]
     return "\n".join(lines)
 
 
@@ -143,4 +150,4 @@ def dispatch(db, opps: list[Opportunity], cfg: Config, now: datetime,
 
 def send_events(events: list[str], send=send_telegram) -> None:
     for e in events:
-        send(e + "\n" + DISCLAIMER)
+        send(e + "\n" + MANUAL)

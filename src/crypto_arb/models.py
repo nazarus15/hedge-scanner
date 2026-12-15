@@ -206,3 +206,19 @@ def option_from_dict(d: dict) -> OptionQuote:
     d = dict(d)
     d["expiry"] = _dt(d["expiry"])
     return OptionQuote(**{k: v for k, v in d.items() if k in OptionQuote.__dataclass_fields__})
+
+
+def option_url(venue: str, instrument: str, coin: str) -> str:
+    """Web page of an option (or its chain, where the venue has no page per instrument)."""
+    base = instrument.split("-", maxsplit=1)[0]
+    if venue == "deribit":
+        cur = "USDC" if base.endswith("_USDC") else coin.upper()
+        return f"https://www.deribit.com/options/{cur}/{instrument}"
+    if venue == "okx":
+        return f"https://www.okx.com/trade-option/{'-'.join(instrument.split('-')[:2]).lower()}"
+    if venue == "bybit":
+        quote = "usdt" if instrument.endswith("-USDT") else "usdc"
+        return f"https://www.bybit.com/trade/option/{quote}/{coin.upper()}"
+    if venue == "binance":
+        return f"https://www.binance.com/en/eoptions/{coin.upper()}USDT"
+    return ""

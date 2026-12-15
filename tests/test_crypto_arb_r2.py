@@ -128,10 +128,11 @@ def test_digital_deal_on_page_and_in_channel(tmp_path):
     storage.save_run(db, res)
     html = render(db)
     assert "Ставка проти спреду" in html
-    assert "Продати <b>call</b> <span class=mono>BTC-15DEC26-98000-C" in html
+    assert "Продати <b>call</b> <a href='https://www.deribit.com/options/BTC/BTC-15DEC26-98000-C'" in html
     assert "+$200.97" in html
     assert o in channel.openable(res) and "BTC вище 100,000" in channel.one_line(o)
     assert "🎯 Ставка проти спреду" in channel.digest([o], NOW)[0]
     text = format_opportunity(o)
     assert "<b>+$200.97</b> гарантовано · за 1 год" in text and "вручну" in text
-    assert "продай call BTC-15DEC26-98000-C" in text and "маржі" in text
+    assert "продай call <a href=\"https://www.deribit.com/options/BTC/BTC-15DEC26-98000-C\">" in text
+    assert "маржі" in text

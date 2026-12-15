@@ -15,12 +15,11 @@ import os
 import time
 from datetime import datetime, timedelta
 from html import escape
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from hedge_scanner.notify import DISCLAIMER
-
 from . import storage
-from .alerts import PAGE, _money, _rate, format_opportunity, title
+from .alerts import MANUAL, PAGE, _money, _rate, format_opportunity, title
 from .models import Opportunity
 
 log = logging.getLogger(__name__)
@@ -78,9 +77,14 @@ def outages(db, health: dict, now: datetime) -> list[str]:
 
 # ---------- what to post ----------
 
+def safe_cross(venue: str) -> bool:
+    """Cross pairs are posted only in the safe direction: YES Polymarket + NO Kalshi (see cross.py)."""
+    return venue == "polymarket"
+
+
 def openable(res) -> list[Opportunity]:
-    """Deals that pass the filters now: reverse hedges and safe-direction cross pairs, best APR first."""
-    cross = [o for o in res.cross if o.contract.venue == "polymarket"]
+    """Deals that pass the filters now — the same set the page lists in its main tables, best APR first."""
+    cross = [o for o in res.cross if safe_cross(o.contract.venue)]
     extra = getattr(res, "digital", []) + getattr(res, "ladder", [])
     return sorted(res.opportunities + cross + extra, key=lambda o: -o.apr)
 
@@ -97,7 +101,7 @@ def one_line(o: Opportunity) -> str:
 def digest(deals: list[Opportunity], now: datetime) -> list[str]:
     """Hourly digest split into messages under the Telegram limit."""
     head = f"🕐 <b>Зведення · {now:%d.%m %H:%M} UTC</b>\nЗараз можна відкривати: {len(deals)}"
-    tail = f"\n\n<a href=\"{PAGE}\">Усі угоди на сайті</a>\n<i>{DISCLAIMER}</i>"
+    tail = f"\n\n<a href=\"{PAGE}\">Усі угоди на сайті</a>\n<i>{MANUAL}</i>"
     if not deals:
         return [f"{head}\n\nЗараз жодна зв'язка не проходить фільтри.{tail}"]
     msgs, cur = [], head + "\n"
@@ -184,6 +188,26 @@ class Telegram:
                   disable_web_page_preview=True)
         time.sleep(1.0)        # channels: stay far below 20 messages per minute
         return True
+
+
+class Outbox(Telegram):
+    """Collects the messages instead of sending them: the workflow posts them once the page with the same
+    deals is live (job `post`), so a link in the channel never points to a page that does not have it yet."""
+
+    def __init__(self, tg: Telegram):
+        super().__init__(tg.token, tg.channel, tg._http)
+        self.messages: list[str] = []
+
+    def send(self, text: str) -> bool:
+        if not self.token or not self.channel:
+            print(f"[channel] {text}")
+            return False
+        self.messages.append(text)
+        return True
+
+    def write(self, path: str) -> None:
+        Path(path).write_text(json.dumps({"chat_id": self.channel, "messages": self.messages},
+                                          ensure_ascii=False), encoding="utf-8")
 
 
 def resolve(db, configured: str | None, http=None) -> Telegram:

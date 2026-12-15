@@ -9,6 +9,8 @@ from html import escape, unescape
 from pathlib import Path
 
 from . import storage
+from .channel import safe_cross
+from .models import option_url
 
 FONTS = ('<link rel=preconnect href="https://fonts.gstatic.com" crossorigin><link rel=stylesheet '
          'href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:'
@@ -383,6 +385,13 @@ def _table(head: list[str], rows: list[str], empty: str) -> str:
     return f"<div class=tbl><table><tr>{ths}<th></th></tr>{''.join(rows)}</table></div>"
 
 
+def _optlink(op: dict) -> str:
+    """Instrument (mono) linked to its page on the venue."""
+    name = f"<span class=mono>{escape(op.get('instrument', ''))}</span>"
+    url = option_url(op.get("venue", ""), op.get("instrument", ""), op.get("coin", ""))
+    return f"<a href='{escape(url, quote=True)}' target=_blank>{name}</a>" if url else name
+
+
 def _hedge_rows(opps: list[dict]) -> str:
     rows = []
     for o in opps:
@@ -391,8 +400,7 @@ def _hedge_rows(opps: list[dict]) -> str:
         opt_px = o["cost_option"] / o["option_qty"] if o["option_qty"] else 0.0
         steps = [f"Купити <b>NO</b> на <a href='{escape(c['url'])}' target=_blank>{_v(c['venue'])}</a>: "
                  f"{o['n_contracts']:,.2f} × {no_px:.3f} {_tag_how(o, 'bet')}",
-                 f"Купити <b>{escape(op.get('opt_type', ''))}</b> <span class=mono>{escape(op.get('instrument', ''))}"
-                 f"</span> на {_v(op.get('venue', ''))}: {o['option_qty']:g} × ${opt_px:,.2f} {_tag_how(o, 'opt')}"]
+                 f"Купити <b>{escape(op.get('opt_type', ''))}</b> {_optlink(op)} на {_v(op.get('venue', ''))}: {o['option_qty']:g} × ${opt_px:,.2f} {_tag_how(o, 'opt')}"]
         if o.get("recovery_level"):
             sign = "≥" if c["kind"] == "touch_up" else "≤"
             steps.append(f"Торкнулось — продати опціон; без збитку, поки {escape(o['coin'])} {sign} "
@@ -401,7 +409,7 @@ def _hedge_rows(opps: list[dict]) -> str:
                f"{o['uncovered_prob']:.1%}</span></div>" if o["uncovered_days"] > 0 else "")
         cells = (_deal(o, f" <span class=tag>{_v(c['venue'])}</span>")
                  + f"<td>{no_px:.3f}<div class=sub>{_how(o, 'bet')}</div></td>"
-                 + f"<td class=l><span class=mono>{escape(op.get('instrument', ''))}</span>"
+                 + f"<td class=l>{_optlink(op)}"
                  f"<div class=sub>{_v(op.get('venue', ''))} · IV {_f(o['option_iv'], '{:.0%}')} · "
                  f"σ ставки {_f(o['bet_vol'], '{:.0%}')} · {_how(o, 'opt')}</div>{unc}</td>"
                  + f"<td>{_f(o['capital'], '${:,.0f}')}</td>"
@@ -451,9 +459,9 @@ def _digital_rows(opps: list[dict]) -> str:
         bet, q = o["legs"][0]["outcome"], o["option_qty"]
         steps = [f"Купити <b>{bet}</b> на <a href='{escape(c['url'])}' target=_blank>Kalshi</a>: "
                  f"{o['n_contracts']:,.0f} × {o['cost_bet'] / o['n_contracts']:.3f}",
-                 f"Купити <b>{escape(lo['opt_type'])}</b> <span class=mono>{escape(lo['instrument'])}</span> на "
+                 f"Купити <b>{escape(lo['opt_type'])}</b> {_optlink(lo)} на "
                  f"{_v(lo['venue'])}: {q:g} × ${o['legs'][1]['limit_price']:,.2f}",
-                 f"Продати <b>{escape(sh['opt_type'])}</b> <span class=mono>{escape(sh['instrument'])}</span>: "
+                 f"Продати <b>{escape(sh['opt_type'])}</b> {_optlink(sh)}: "
                  f"{q:g} × ${o['legs'][2]['limit_price']:,.2f}"]
         detail = _plan(o) + "<div class=books>" + "".join([
             _book(f"{bet} Kalshi — продавці", o.get("book_bet", []), o["n_contracts"], "{:.3f}", "{:,.0f}"),
@@ -464,7 +472,7 @@ def _digital_rows(opps: list[dict]) -> str:
         cells = (_deal(o2, " <span class='tag risk'>маржа</span>")
                  + f"<td class=l>{bet} {o['cost_bet'] / o['n_contracts']:.3f}<div class=sub>Kalshi · "
                  f"{o['n_contracts']:,.0f}</div></td>"
-                 + f"<td class=l><span class=mono>{escape(lo['instrument'])}</span><div class=sub>"
+                 + f"<td class=l>{_optlink(lo)}<div class=sub>"
                  f"− {escape(sh['instrument'])} · {q:g}</div></td>"
                  + f"<td>{_f(o['capital'], '${:,.0f}')}</td>" + _gain(o["min_profit"])
                  + f"<td>{_ts(c['window_end'])}</td>")
@@ -582,7 +590,9 @@ def render(db) -> str:
             o["new"] = had_prev and o.get("since") == run["ts"]
         hedges = [o for o in opps if o["strategy"] == "reverse_hedge" and o["passed"]]
         near = [o for o in opps if o["strategy"] == "reverse_hedge" and not o["passed"]]
-        cross = [o for o in opps if o["strategy"] == "cross_venue"]
+        allcross = [o for o in opps if o["strategy"] == "cross_venue"]
+        cross = [o for o in allcross if safe_cross(o["contract"]["venue"])]          # same set as the channel
+        risky = [o for o in allcross if not safe_cross(o["contract"]["venue"])]
         digital = [o for o in opps if o["strategy"] == "digital_spread"]
         ladder = [o for o in opps if o["strategy"] == "ladder"]
         deals = hedges + cross + digital + ladder
@@ -631,6 +641,9 @@ def render(db) -> str:
                             len(digital), _digital_rows(digital)) if digital else "")
                 + "<section>"
                 + _more(f"Майже пройшли <span class=dim>{len(near)}</span>", _near_rows(near[:15]))
+                + (_more(f"Ризиковий напрям між майданчиками <span class=dim>{len(risky)}</span>",
+                         "<p class=muted>YES Kalshi + NO Polymarket: торкання лише на Binance програє обидві ноги. "
+                         "У канал не потрапляють.</p>" + _pair_rows(risky)) if risky else "")
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))
                 + _more("Paper-позиції", _paper_stats(db) + _paper_rows(db))
                 + _more("Стан сканера", tech)

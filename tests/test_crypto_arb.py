@@ -1,6 +1,7 @@
 """crypto_arb: math control numbers, collectors on live-captured fixtures, engine, cross, storage, paper."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -782,3 +783,18 @@ def test_min_profit_relative_to_capital():
     f = Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0, min_profit_frac=frac)
     assert "капіталу" in passes(o, f)
     assert passes(o, Filters(min_profit_usd=0, min_apr=0, min_capital_usd=0)) is None
+
+
+def test_page_main_tables_match_the_channel(tmp_path):
+    """Risky-direction cross pairs (YES Kalshi) are not posted: the page keeps them out of the main table."""
+    db = storage.connect(tmp_path / "a.db")
+    pm, ks = contract(), contract(venue="kalshi")
+    safe = SimpleNamespace(contract=pm)
+    opp = _opp()
+    risky = replace(opp, strategy="cross_venue", contract=ks, other_contract=pm, option=None)
+    res = SimpleNamespace(started=NOW, opportunities=[], cross=[risky], rejected=[], stats={}, health={},
+                          spots={})
+    storage.save_run(db, res)
+    html = render(db)
+    assert "Між майданчиками <span class=n>0</span>" in html and "Ризиковий напрям між майданчиками" in html
+    assert safe.contract.venue == "polymarket"

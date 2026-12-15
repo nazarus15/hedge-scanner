@@ -31,7 +31,7 @@ env:
     NBA Cup 2026
   SETTLE_HOUR_UTC: "06"       # results of finished markets are fetched once a day
   HOURLY_EVERY_S: "3300"      # tournament collection runs when the last one is older than this
-  DEPLOY_EVERY_S: "540"       # Pages are redeployed at most every ~10 min (Pages deploy limits)
+  DEPLOY_EVERY_S: "0"         # every scan: the page must show what the channel posts (Actions deploys have no build limit)
 
 jobs:
   collect:
@@ -81,7 +81,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-        run: python -m crypto_arb scan --notify --channel || echo "::warning::crypto_arb scan failed"
+        # channel posts are queued in data/outbox.json and sent by job `post` after the page is deployed
+        run: python -m crypto_arb scan --notify --channel --outbox data/outbox.json || echo "::warning::crypto_arb scan failed"
 
       - name: Tournament collection (hourly)
         env:
@@ -146,6 +147,13 @@ jobs:
           fi
           touch site/.nojekyll
 
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('data/outbox.json') != '' }}
+        with:
+          name: outbox
+          path: data/outbox.json
+          retention-days: 1
+
       - uses: actions/upload-pages-artifact@v3
         if: ${{ !cancelled() && steps.gate.outputs.deploy == 'true' && hashFiles('site/index.html') != '' }}
         with:
@@ -161,6 +169,36 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Channel posts go out only once the page with the same deals is live (links open the right row).
+  post:
+    needs: [collect, deploy]
+    if: ${{ always() && needs.collect.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true       # nothing queued this scan
+        with:
+          name: outbox
+      - name: Send queued channel posts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          [ -f outbox.json ] || { echo "nothing to post"; exit 0; }
+          chat=$(jq -r '.chat_id // empty' outbox.json)
+          n=$(jq '.messages | length' outbox.json)
+          echo "messages: $n"
+          [ -n "$chat" ] && [ -n "$TELEGRAM_BOT_TOKEN" ] && [ "$n" -gt 0 ] || exit 0
+          for i in $(seq 0 $((n - 1))); do
+            body=$(jq -c --argjson i "$i" '{chat_id, text: .messages[$i], parse_mode: "HTML",
+              disable_web_page_preview: true}' outbox.json)
+            # never print the URL: it contains the token
+            ok=$(curl -s -X POST -H 'Content-Type: application/json' -d "$body" \
+              "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" | jq -r '.ok, .description // ""' | paste -sd' ')
+            echo "message $i: $ok"
+            sleep 1
+          done
 
   # GitHub's cron fires a few times a day for this repo, so every run queues the next one ~5 min after
   # its own start. The `collect` concurrency group keeps one pending run: a cron run and the chain merge
