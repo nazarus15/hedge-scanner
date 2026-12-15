@@ -801,26 +801,23 @@ def test_page_main_tables_match_the_channel(tmp_path):
 
 
 def test_page_enter_button_and_my_deals(tmp_path):
-    from crypto_arb import bot  # noqa: PLC0415
+    from crypto_arb import manage  # noqa: PLC0415
 
     db = storage.connect(tmp_path / "a.db")
     c, o = contract(), option()
     v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [])}, {o.key: [Level(900.0, 50)]})
     res = scan(cfg(), v, NOW)
     storage.save_run(db, res)
-    assert "?start=e_" not in render(db)                    # no bot name yet -> no button
-    storage.meta_set(db, "bot_username", "arb_bot")
     deal = res.opportunities[0]
-    storage.cache_deals(db, [(deal.anchor, deal.key, plan_of(deal, deal.capital))], NOW)
     html = render(db)
-    assert f"https://t.me/arb_bot?start=e_{deal.anchor}" in html and "Поки порожньо" in html
-    assert "Веду" in bot.handle(db, f"/start e_{deal.anchor}", "42", NOW)[0]
+    assert f"trade.html#/d/{deal.anchor}" in html and "Поки порожньо" in html
+    storage.cache_deals(db, [(deal.anchor, deal.key, plan_of(deal, deal.capital))], NOW)
+    manage.enter(db, deal.anchor, NOW, cid="c1")
     storage.update_position(db, 1, mtm=1.25, now=NOW)
     storage.add_mark(db, 1, NOW, 0.5, 60000.0, 0.88, 900.0)
     storage.add_mark(db, 1, NOW, 1.25, 61000.0, 0.89, 905.0)
     html = render(db)
-    assert "id=m-1" in html and "+$1.25" in html and "<polyline" in html
-    assert "https://t.me/arb_bot?start=x_1" in html and "start=s_1" in html and "start=a_1" in html
+    assert "id=m-1" in html and "+$1.25" in html and "<polyline" in html and "trade.html#/p/1" in html
 
 
 def test_page_shows_profit_for_the_term(tmp_path):

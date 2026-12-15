@@ -98,11 +98,12 @@ class PaperExecutor:
         return storage.insert_position(self.db, o.key, plan, now or datetime.now(UTC), status)
 
     def open_manual(self, plan: dict, key: str, now: datetime, chat_id: str | None,  # noqa: PLR0917
-                    capital: float | None = None) -> int:
+                    capital: float | None = None, cid: str | None = None) -> int:
         """The owner says they entered this deal: track it from the prices shown (both legs filled)."""
         p = scale_plan(plan, capital, up=True) if capital else dict(plan)
         p["filled"] = {"bet": True, "opt": True}
-        return storage.insert_position(self.db, key, p, now, "open", source="manual", chat_id=chat_id)
+        return storage.insert_position(self.db, key, p, now, "open", source="manual", chat_id=chat_id,
+                                       cid=cid)
 
     def monitor(self, res, venues, now: datetime | None = None) -> list[str]:
         """Update every open paper position from this scan's data; returns human events for alerts.

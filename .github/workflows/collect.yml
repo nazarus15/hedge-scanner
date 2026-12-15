@@ -82,7 +82,10 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
         # channel posts are queued in data/outbox.json and sent by job `post` after the page is deployed
-        run: python -m crypto_arb scan --notify --channel --outbox data/outbox.json || echo "::warning::crypto_arb scan failed"
+        run: |
+          # what the owner did on the trade page (enter / change / close), applied by this scan
+          git fetch -q origin owner 2>/dev/null && git show FETCH_HEAD:actions.json > data/actions.json || echo "[]" > data/actions.json
+          python -m crypto_arb scan --notify --channel --outbox data/outbox.json --actions data/actions.json || echo "::warning::crypto_arb scan failed"
 
       - name: Tournament collection (hourly)
         env:

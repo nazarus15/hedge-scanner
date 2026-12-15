@@ -34,6 +34,11 @@ def cmd_scan(a) -> int:
     if feed:
         print(f"PC feed: {len(feed.options)} options, {len(feed.books)} books, {feed.age_min:.0f} min old"
               + ("" if venues.feed else " (stale: ignored)"))
+    if a.actions:
+        from .manage import apply, load_actions
+
+        for aid, ok, text in apply(db, load_actions(a.actions), now):
+            print(f"action {aid}: {'ok' if ok else 'refused'} — {text}")
     res = scan(cfg, venues, now)
     storage.save_run(db, res)
     if a.contracts_out:
@@ -55,7 +60,9 @@ def cmd_scan(a) -> int:
     if cfg.paper_auto_open:
         for o in alerted:
             paper.open(o, now)
-    deals = res.opportunities + res.cross + res.digital + res.ladder
+    from .channel import openable
+
+    deals = openable(res)          # the set the page and the channel show (no risky cross direction)
     storage.cache_deals(db, [(o.anchor, o.key, plan_of(o, o.capital)) for o in deals], now)
     tg = None
     if a.notify or a.channel:
@@ -165,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--notify", action="store_true", help="send Telegram (else print alerts)")
     s.add_argument("--channel", action="store_true", help="post the digest / new deals to the channel")
     s.add_argument("--outbox", help="queue the channel posts in this JSON file instead of sending them")
+    s.add_argument("--actions", help="actions.json of the trade page (branch owner): apply new ones")
     s.add_argument("--feed", default="data/feed.json", help="Bybit/Binance quotes pushed by the owner's PC")
     s.add_argument("--contracts-out", default="data/contracts.json",
                    help="contracts for the PC feed (saved to the data branch)")

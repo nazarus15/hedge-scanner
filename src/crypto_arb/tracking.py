@@ -1,6 +1,7 @@
-"""Statistics of one position the owner entered: plan vs now, the price path, each leg, the level.
+"""Positions the owner entered: statistics and the plan changes the owner can make (pure functions).
 
-Pure functions over a paper_positions row and its marks (one per scan), shared by the bot and the page.
+A position is a paper_positions row (source 'manual') plus its marks (one per scan). Shared by the page
+(data for the trade window), the actions the page writes and the bot's replies.
 """
 
 from __future__ import annotations
@@ -20,8 +21,42 @@ STATUS = {
 }
 
 
+# monitor events are stored in English (logs); the owner reads them in Ukrainian
+EVENTS = [
+    ("touched: option sold at ", "торкнулось — опціон продати (оцінка за bid "),
+    ("touched with one leg filled", "торкнулось, коли виконалась лише одна нога"),
+    ("resolved NO", "розрахунок: не торкнулось, NO = $1"),
+    ("resolved", "розрахунок"),
+    ("uncovered", "опціон сплив, ставка ще відкрита — вікно без покриття"),
+    ("near", "ціна за 2 % від рівня — готуйся продати опціон"),
+    ("settled (estimate at spot ", "розрахунок (оцінка за спотом "),
+    ("limits filled", "обидва ліміти виконані"),
+    ("monitor error: ", "помилка оцінки: "),
+]
+
+
+def event_ua(e: str) -> str:
+    for en, ua in EVENTS:
+        if e.startswith(en):
+            rest = e[len(en) :]
+            return ua + rest + (")" if ua.endswith("(оцінка за bid ") else "")
+    return e
+
+
 def plan_min(p: dict) -> float:
     return p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"]))
+
+
+def realized(p: dict) -> float:
+    """P&L already taken by partial closes (kept in the plan)."""
+    return p.get("realized", 0.0)
+
+
+def total(row) -> float | None:
+    """Result of the whole position: the part closed earlier + the rest (live estimate or final P&L)."""
+    p = json.loads(row["plan"])
+    rest = row["mtm"] if row["status"] in LIVE else row["pnl"]
+    return None if rest is None and not realized(p) else (rest or 0.0) + realized(p)
 
 
 def leg_names(p: dict) -> tuple[str, str]:
@@ -33,26 +68,42 @@ def leg_names(p: dict) -> tuple[str, str]:
     return "NO", (p.get("option") or {}).get("instrument", "опціон")
 
 
+def second_qty(p: dict) -> float:
+    return p["q"] if "other" not in p else p["n"]
+
+
+def branches(p: dict) -> list[tuple[str, float]]:
+    """What the position pays at the end in each outcome (the part closed earlier included)."""
+    got = realized(p)
+    if p["strategy"] == "reverse_hedge":
+        return [
+            ("не торкнеться до дедлайну", p["profit_not_touched"] + got),
+            ("торкнеться, опціон продано за планом", p["profit_touched"] + got),
+        ]
+    return [("за будь-якого результату", plan_min(p) + got)]
+
+
 def stats(row, marks: list, now: datetime) -> dict:
-    """Everything the bot's /stats and the page's detail show about one position."""
+    """Everything the trade window shows about one position."""
     p = json.loads(row["plan"])
     cap = p["capital"]
     live = row["status"] in LIVE
-    value = row["mtm"] if live else row["pnl"]
-    vals = [m["mtm"] for m in marks if m["mtm"] is not None]
+    value = total(row)
+    got = realized(p)
+    cap_in = cap + p.get("closed_capital", 0.0)  # everything put in, the closed part included
+    series = [m for m in marks if m["mtm"] is not None]
+    vals = [m["mtm"] + got for m in series]
     spots = [m["spot"] for m in marks if m["spot"]]
     spot = spots[-1] if spots else None
     lvl = p["contract"]["level"]
     down = p["contract"]["kind"] == "touch_down"
-    dist = None
-    if spot:
-        dist = (spot - lvl) / lvl if down else (lvl - spot) / lvl
+    dist = ((spot - lvl) / lvl if down else (lvl - spot) / lvl) if spot else None
     opened = datetime.fromisoformat(row["opened"])
     end = datetime.fromisoformat(p["contract"]["window_end"])
     closed = datetime.fromisoformat(row["closed"]) if row["closed"] else None
     held = ((closed or now) - opened).total_seconds() / 86400.0
     term = max((end - opened).total_seconds() / 86400.0, 1e-9)
-    pm = plan_min(p)
+    pm = plan_min(p) + got
     last = marks[-1] if marks else None
     bet_name, opt_name = leg_names(p)
     legs = [
@@ -61,7 +112,7 @@ def stats(row, marks: list, now: datetime) -> dict:
             "name": opt_name,
             "entry": p["limits"]["opt"],
             "now": last["opt"] if last else None,
-            "qty": p["q"] if "other" not in p else p["n"],
+            "qty": second_qty(p),
         },
     ]
     for lg in legs:
@@ -69,18 +120,26 @@ def stats(row, marks: list, now: datetime) -> dict:
     return {
         "plan": p,
         "id": row["id"],
+        "cid": row["cid"] if "cid" in row.keys() else None,
         "status": row["status"],
         "status_ua": STATUS.get(row["status"], row["status"]),
         "live": live,
+        "opened": row["opened"],
+        "closed": row["closed"],
         "capital": cap,
+        "capital_in": cap_in,
+        "realized": got,
         "value": value,
-        "value_pct": value / cap if value is not None and cap else None,
+        "value_pct": value / cap_in if value is not None and cap_in else None,
+        "apr_now": value / cap_in * 365.0 / held if value is not None and cap_in and held >= 3 else None,
         "plan_min": pm,
-        "plan_pct": pm / cap if cap else 0.0,
+        "plan_pct": pm / cap_in if cap_in else 0.0,
+        "plan_apr": plan_min(p) / cap * 365.0 / term if cap else 0.0,
         "of_plan": value / pm if value is not None and pm > 0 else None,
         "best": max(vals) if vals else None,
         "worst": min(vals) if vals else None,
-        "path": vals,
+        "path": [[m["ts"], round(v, 4)] for m, v in zip(series, vals, strict=True)],
+        "spot_path": [[m["ts"], m["spot"]] for m in marks if m["spot"]],
         "spot": spot,
         "level": lvl,
         "dist": dist,
@@ -89,26 +148,47 @@ def stats(row, marks: list, now: datetime) -> dict:
         "held_days": held,
         "left_days": (end - now).total_seconds() / 86400.0 if live else 0.0,
         "elapsed": min(max(held / term, 0.0), 1.0),
+        "branches": branches(p),
         "legs": legs,
-        "events": json.loads(row["events"] or "[]"),
+        "events": [dict(e, event=event_ua(e["event"])) for e in json.loads(row["events"] or "[]")],
         "marks": len(marks),
     }
 
 
-def summary(rows, now: datetime) -> dict:
+def summary(rows) -> dict:
     """All the owner's positions together."""
     live = [r for r in rows if r["status"] in LIVE]
     done = [r for r in rows if r["status"] not in LIVE and r["status"] != "cancelled"]
-    cap = sum(json.loads(r["plan"])["capital"] for r in live)
     return {
         "open": len(live),
-        "capital": cap,
-        "now": sum(r["mtm"] or 0.0 for r in live),
-        "plan": sum(plan_min(json.loads(r["plan"])) for r in live),
+        "capital": sum(json.loads(r["plan"])["capital"] for r in live),
+        "now": sum(total(r) or 0.0 for r in live),
+        "plan": sum(plan_min(json.loads(r["plan"])) + realized(json.loads(r["plan"])) for r in live),
         "closed": len(done),
-        "realized": sum(r["pnl"] or 0.0 for r in done),
-        "wins": sum(1 for r in done if (r["pnl"] or 0.0) > 0),
+        "realized": sum(total(r) or 0.0 for r in done),
+        "wins": sum(1 for r in done if (total(r) or 0.0) > 0),
     }
+
+
+def reprice(p: dict, bet: float | None, opt: float | None) -> tuple[dict, float]:
+    """The prices the owner really paid per unit of each leg: the payoffs stay, the cost moves.
+    Returns (new plan, extra cost in $; positive = paid more than the scan's prices)."""
+    q = dict(p, limits=dict(p["limits"]), legs=[dict(lg) for lg in p["legs"]])
+    qty = {"bet": p["n"], "opt": second_qty(p)}
+    delta = 0.0
+    for i, (leg, px) in enumerate((("bet", bet), ("opt", opt))):
+        if px is None:
+            continue
+        d = (px - p["limits"][leg]) * qty[leg]
+        delta += d
+        q["limits"][leg] = px
+        if i < len(q["legs"]):
+            q["legs"][i]["est_cost_usd"] = q["legs"][i]["est_cost_usd"] + d
+    q["capital"] = p["capital"] + delta
+    q["profit_not_touched"] = p["profit_not_touched"] - delta
+    q["profit_touched"] = p["profit_touched"] - delta
+    q["min_profit"] = plan_min(p) - delta
+    return q, delta
 
 
 def spark(vals: list[float], w: int = 260, h: int = 56) -> str:

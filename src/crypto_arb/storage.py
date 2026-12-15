@@ -30,10 +30,13 @@ CREATE TABLE IF NOT EXISTS deals (anchor TEXT PRIMARY KEY, ts TEXT NOT NULL, key
 CREATE TABLE IF NOT EXISTS marks (pid INTEGER NOT NULL, ts TEXT NOT NULL, mtm REAL, spot REAL,
   bet REAL, opt REAL);
 CREATE INDEX IF NOT EXISTS marks_pid ON marks(pid);
+-- actions written by the trade page (branch `owner`, actions.json), each applied once
+CREATE TABLE IF NOT EXISTS applied (id TEXT PRIMARY KEY, ts TEXT NOT NULL, ok INTEGER, result TEXT);
 """
 # columns added after the first release (sqlite has no ADD COLUMN IF NOT EXISTS)
 MIGRATIONS = [("paper_positions", "source", "TEXT DEFAULT 'auto'"),   # auto | manual (the owner entered it)
-              ("paper_positions", "chat_id", "TEXT")]
+              ("paper_positions", "chat_id", "TEXT"),
+              ("paper_positions", "cid", "TEXT")]           # the trade page's own id of the position
 
 
 def iso(dt: datetime) -> str:
@@ -214,6 +217,24 @@ def my_positions(db: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
                       (limit,)).fetchall()
 
 
+def by_cid(db: sqlite3.Connection, cid: str) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM paper_positions WHERE cid = ?", (cid,)).fetchone()
+
+
+def applied_ids(db: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in db.execute("SELECT id FROM applied")}
+
+
+def mark_applied(db: sqlite3.Connection, aid: str, now: datetime, ok: bool, result: str) -> None:
+    db.execute("INSERT OR REPLACE INTO applied(id, ts, ok, result) VALUES (?,?,?,?)",
+               (aid, iso(now), int(ok), result))
+    db.commit()
+
+
+def applied_rows(db: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]:
+    return db.execute("SELECT * FROM applied ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
+
+
 def get_position(db: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
     return db.execute("SELECT * FROM paper_positions WHERE id = ?", (pid,)).fetchone()
 
@@ -251,9 +272,9 @@ def has_position(db: sqlite3.Connection, key: str) -> bool:
 
 
 def insert_position(db: sqlite3.Connection, key: str, plan: dict, now: datetime, status: str = "open",  # noqa: PLR0917
-                    source: str = "auto", chat_id: str | None = None) -> int:
-    cur = db.execute("INSERT INTO paper_positions(key, opened, status, plan, source, chat_id) "
-                     "VALUES (?,?,?,?,?,?)", (key, iso(now), status, dumps(plan), source, chat_id))
+                    source: str = "auto", chat_id: str | None = None, cid: str | None = None) -> int:
+    cur = db.execute("INSERT INTO paper_positions(key, opened, status, plan, source, chat_id, cid) "
+                     "VALUES (?,?,?,?,?,?,?)", (key, iso(now), status, dumps(plan), source, chat_id, cid))
     db.commit()
     return cur.lastrowid
 

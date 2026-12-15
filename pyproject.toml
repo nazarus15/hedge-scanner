@@ -48,3 +48,4 @@ ignore = ["PLR0913", "PLR2004"]
 "tests/test_crypto_arb.py" = ["PLR0917"]
 "scripts/capture_arb_fixtures.py" = ["E501", "E741"]
 "src/crypto_arb/export.py" = ["E501"]  # HTML template lines
+"src/crypto_arb/trade.py" = ["E501"]  # the page: HTML, CSS and JS lines

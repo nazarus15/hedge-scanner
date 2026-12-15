@@ -119,7 +119,7 @@ def format_opportunity(o: Opportunity, enter: str | None = None) -> str:
     if warn:
         lines += [""] + [f"⚠️ {w}" for w in warn]
     lines += ["", f"Капітал ${o.capital:,.0f} · {_a(f'{PAGE}#{o.anchor}', 'деталі і стакани')}"
-              + (f" · {_a(enter + o.anchor, '✅ Я зайшов')}" if enter else ""),
+              + (f" · {_a(enter + o.anchor, '✅ Зайти')}" if enter else ""),
               f"<i>{MANUAL}</i>"]
     return "\n".join(lines)
 

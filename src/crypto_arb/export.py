@@ -392,15 +392,12 @@ def _trow(o: dict, cells: str, steps: list[str], detail: str, ncols: int) -> str
             f"<button class=cp onclick='cp(this)'>Копіювати план</button>{_enter(anchor)}{detail}</td></tr>")
 
 
-ENTER: str | None = None     # "https://t.me/<bot>?start=e_", set by render() once the bot's name is known
-
-
 def _enter(anchor: str) -> str:
-    """'I entered' button: opens the bot, which then tracks this deal as the owner's position."""
-    if not ENTER or not anchor:
+    """Opens the deal's window: how much to put in (any share), the real prices, then 'Зайти'."""
+    if not anchor:
         return ""
-    return (f"<a class='btn go' href='{escape(ENTER + anchor, quote=True)}' target=_blank rel=noopener "
-            "title='Відкриє бота: він відстежуватиме цю угоду як твою'>✅ Я зайшов</a>")
+    return (f"<a class='btn go' href='trade.html#/d/{escape(anchor, quote=True)}' "
+            "title='Вікно угоди: сума, ціни, зайти й вести позицію'>✅ Зайти…</a>")
 
 
 TIPS = {
@@ -599,7 +596,6 @@ def _kv(label: str, value: str, sub: str = "", cls: str = "") -> str:
 def _mine_card(r, marks: list, now: datetime) -> str:
     st = tracking.stats(r, marks, now)
     p, pid = st["plan"], r["id"]
-    base = ENTER[: -len("e_")] if ENTER else None
     name = f"{escape(p['coin'])} {_arrow(p['contract'])}{p['contract']['level']:,.6g}"
     deal = f"<a href='#{escape(p['anchor'])}'>угода на сайті</a> · " if p.get("anchor") else ""
     venue = _v(p["contract"]["venue"])
@@ -626,15 +622,11 @@ def _mine_card(r, marks: list, now: datetime) -> str:
         f"<td class={_cls(lg['change'])}>{_usd(lg['change'])}</td></tr>" for lg in st["legs"])
     legs = ("<table class=plan><tr><th class=l>Нога</th><th>К-сть</th><th>Вхід</th><th>Зараз</th><th>Зміна</th>"
             f"</tr>{legs}</table>")
-    chart = tracking.spark(st["path"], 520, 90)
+    chart = tracking.spark([v for _, v in st["path"]], 520, 90)
     chart = (f"<div class=chart>{chart}<div class=sub>оцінка закриття за кожен скан, $ · пунктир — нуль</div></div>"
              if chart else "<p class=muted>Графік з'явиться після кількох сканів.</p>")
     events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in reversed(st["events"]))
-    buttons = ""
-    if base:
-        buttons = (_btn(f"{base}s_{pid}", "📊 Статистика в боті")
-                   + (_btn(f"{base}a_{pid}", "✏️ Змінити суму") + _btn(f"{base}x_{pid}", "✖ Закрити", "bad")
-                      if st["live"] else ""))
+    buttons = (f"<a class='btn go' href='trade.html#/p/{pid}'>Відкрити вікно позиції →</a>")
     return (f"<div class=card id=m-{pid}><div class=ch><div><b class=big>#{pid} {name}</b> "
             f"<span class='pill {pill}'>{escape(st['status_ua'])}</span>"
             f"<div class=sub>{deal}{escape(p['strategy'])} · {venue} · до {_ts(p['contract']['window_end'])}</div>"
@@ -653,7 +645,7 @@ def _mine_rows(db) -> str:
         return ("<p class=muted>Поки порожньо. Відкрий угоду нижче (▸) і натисни <b>✅ Я зайшов</b> — бот "
                 "почне її вести: оцінка «зараз» кожні 5 хв, графік, ноги, сповіщення про торкання і розрахунок. "
                 "Керування — кнопками тут і в боті.</p>")
-    t = tracking.summary(rows, now)
+    t = tracking.summary(rows)
     kpis = (f"<div class=kpis><div class=kpi><div class=l>Відкрито</div><div class=v>{t['open']}</div></div>"
             f"<div class=kpi><div class=l>Вкладено</div><div class=v>${t['capital']:,.0f}</div></div>"
             f"<div class=kpi><div class=l>Зараз / план</div><div class='v {_cls(t['now'])}'>{_usd(t['now'])}"
@@ -703,10 +695,6 @@ YES легшої + NO важчої платять щонайменше $1.</p>
 
 
 def render(db) -> str:
-    global ENTER  # noqa: PLW0603 - one page per process
-    from .bot import enter_url
-
-    ENTER = enter_url(db)
     run = storage.last_run(db)
     head = "<span class=chip>ще не було сканування</span>"
     body = ""
@@ -782,7 +770,7 @@ def render(db) -> str:
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Crypto arb · ставки ↔ опціони</title>
 {FONTS}<style>{CSS}</style><script>{JS}</script></head><body><main>
-<header><h1>Crypto arb <span>· ставки ↔ опціони</span></h1><div class=chips>{head}</div></header>
+<header><h1>Crypto arb <span>· ставки ↔ опціони</span></h1><div class=chips>{head}<a class='btn go' href="trade.html" style="margin:0">Мої угоди →</a></div></header>
 {body}
 <p class=foot>Згенеровано {now} UTC. Скринінг, не торговий сигнал. Рішення і виконання — вручну.
 <a href="../">Турнірний сканер →</a></p>
@@ -790,7 +778,10 @@ def render(db) -> str:
 
 
 def export(db, out: str | Path) -> Path:
+    from .trade import write  # noqa: PLC0415
+
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(db), encoding="utf-8")
+    write(db, out.parent)
     return out
