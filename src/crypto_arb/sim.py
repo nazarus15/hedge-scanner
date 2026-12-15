@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 
-from . import rules, storage
+from . import nav, rules, storage
 from .execution import plan_of
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
@@ -171,15 +171,15 @@ def page(db, now: datetime | None = None) -> str:
 
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Симуляція · Crypto arb</title>
-{FONTS}<style>{CSS}</style><script>{JS}</script></head><body><main>
-<header><h1><a href="./" class=home>Crypto arb</a> <span>· автовідкриття (симуляція)</span></h1>
-<div class=chips><a class='btn' href="./" style="margin:0">← Угоди</a></div></header>
+{FONTS}<style>{CSS}{nav.CSS}</style><script>{JS}{nav.JS}</script></head><body>
+{nav.bar("sim", nav.counts(db))}{nav.sections([("sec-open", "Відкриті", len(live)), ("sec-closed", "Закриті", len(done))])}
+<main><h2 class=ptitle>Автовідкриття · симуляція угод до 7 днів</h2>
 <p class=muted>Скринер сам «заходить» у кожну вигідну угоду з дедлайном до 7 днів — на повний обсяг сигналу,
 за цінами скану — і веде її до розрахунку. Після закриття перевіряє: як розрахувала біржа, чи збігається це з
 незалежною ціною монети, за скільки розрахувались опціони, і перераховує P&amp;L з фактів. Нічого не купується.</p>
 {kpis}{ver}{by}
-<section><h2>Відкриті <span class=n>{len(live)}</span></h2>{table(live, "Зараз немає відкритих симуляцій.")}</section>
-<section><h2>Закриті <span class=n>{len(done)}</span></h2>{table(done, "Ще жодна не закрилась.")}</section>
+<section id=sec-open><h2>Відкриті <span class=n>{len(live)}</span></h2>{table(live, "Зараз немає відкритих симуляцій.")}</section>
+<section id=sec-closed><h2>Закриті <span class=n>{len(done)}</span></h2>{table(done, "Ще жодна не закрилась.")}</section>
 <p class=foot>Згенеровано {now:%d.%m.%Y %H:%M} UTC. Симуляція, не торгівля. Рішення і виконання — вручну.</p>
 </main></body></html>"""
 

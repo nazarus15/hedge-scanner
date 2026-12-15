@@ -14,7 +14,7 @@ import json
 from datetime import UTC, datetime
 from html import escape
 
-from . import rules, storage, tracking
+from . import nav, rules, storage, tracking
 from .models import option_url
 
 REPO = "nazarus15/hedge-scanner"
@@ -84,7 +84,8 @@ def data(db, now: datetime | None = None) -> dict:
     applied = [{"id": a["id"], "ts": a["ts"], "ok": bool(a["ok"]), "result": a["result"]}
                for a in storage.applied_rows(db)]
     return {"generated": storage.iso(now), "scan": run["ts"] if run else None, "repo": REPO, "branch": BRANCH,
-            "deals": deals, "positions": positions, "summary": tracking.summary(rows), "applied": applied}
+            "deals": deals, "positions": positions, "summary": tracking.summary(rows), "applied": applied,
+            "nav": nav.counts(db)}
 
 
 def page(d: dict) -> str:
@@ -93,13 +94,12 @@ def page(d: dict) -> str:
     blob = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Мої угоди · Crypto arb</title>
-{FONTS}<style>{CSS}{TRADE_CSS}</style></head><body><main>
-<header><h1><a href="./" class=home>Crypto arb</a> <span>· мої угоди</span></h1>
-<div class=chips><span class=chip id=upd></span><button class='chip set' onclick="settings()">⚙ Доступ</button></div>
-</header><div id=toast></div><div id=app></div>
+{FONTS}<style>{CSS}{TRADE_CSS}{nav.CSS}</style></head><body>
+{nav.bar("mine", d.get("nav"), "<span class=chip id=upd></span><button class='chip set' onclick=settings()>⚙ Доступ</button>")}
+<main><div id=toast></div><div id=app></div>
 <p class=foot>Трекінг, не торгівля: інструмент нічого не купує і не продає. Рішення і виконання — вручну.</p>
 </main><div id=modal hidden></div>
-<script id=data type=application/json>{blob}</script><script>{TRADE_JS}</script></body></html>"""
+<script id=data type=application/json>{blob}</script><script>{TRADE_JS}{nav.JS}</script></body></html>"""
 
 
 def checks(db, now: datetime | None = None) -> dict:

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import rules, storage, tracking
+from . import nav, rules, storage, tracking
 from .channel import safe_cross
 from .models import option_url
 
@@ -667,9 +667,9 @@ def _mine_rows(db) -> str:
     now = datetime.now(UTC)
     rows = storage.my_positions(db)
     if not rows:
-        return ("<p class=muted>Поки порожньо. Відкрий угоду нижче (▸) і натисни <b>✅ Я зайшов</b> — бот "
-                "почне її вести: оцінка «зараз» кожні 5 хв, графік, ноги, сповіщення про торкання і розрахунок. "
-                "Керування — кнопками тут і в боті.</p>")
+        return ("<p class=muted>Поки порожньо. Зайди в угоду на вкладці <a href='trade.html'>Мої угоди</a> — "
+                "сканер почне її вести: оцінка «зараз» кожні 5 хв, графік, ноги, сповіщення про торкання "
+                "і розрахунок.</p>")
     t = tracking.summary(rows)
     kpis = (f"<div class=kpis><div class=kpi><div class=l>Відкрито</div><div class=v>{t['open']}</div></div>"
             f"<div class=kpi><div class=l>Вкладено</div><div class=v>${t['capital']:,.0f}</div></div>"
@@ -693,8 +693,8 @@ def _ago(ts: str) -> str:
 
 def _status(run, health: dict) -> str:
     down = [_v(v) for v, h in health.items() if not h["ok"]]
-    src = ("<span class=chip><span class=dot></span>усі джерела</span>" if not down else
-           f"<span class=chip title='{escape(', '.join(down), quote=True)}'><span class='dot bad'></span>"
+    src = ("<span class='chip src'><span class=dot></span>усі джерела</span>" if not down else
+           f"<span class='chip src' title='{escape(', '.join(down), quote=True)}'><span class='dot bad'></span>"
            f"<b>{len(down)}</b> не відповідає: {escape(', '.join(down))}</span>")
     return f"<span class=chip>оновлено <b>{_ago(run['ts'])}</b></span>{src}"
 
@@ -703,8 +703,10 @@ def _more(title: str, body: str) -> str:
     return f"<details class=more><summary>{title}</summary><div>{body}</div></details>"
 
 
-def _section(title: str, sub: str, n: int, body: str) -> str:
-    return f"<section><h2>{title} <span class=n>{n}</span> <small class=muted>{sub}</small></h2>{body}</section>"
+def _section(title: str, sub: str, n: int, body: str, sid: str = "") -> str:
+    ident = f" id={sid}" if sid else ""
+    return (f"<section{ident}><h2>{title} <span class=n>{n}</span> <small class=muted>{sub}</small></h2>"
+            f"{body}</section>")
 
 
 GLOSSARY = """<p><b>Зворотний хедж.</b> NO на «ціна торкнеться H» + пут (H вниз) / кол (H вгору). Не торкнулось —
@@ -722,7 +724,7 @@ YES легшої + NO важчої платять щонайменше $1.</p>
 def render(db) -> str:
     run = storage.last_run(db)
     head = "<span class=chip>ще не було сканування</span>"
-    body = ""
+    body = secs = ""
     if run:
         opps = storage.run_opportunities(db, run["id"])
         had_prev = storage.previous_run(db, run["id"]) is not None
@@ -775,15 +777,21 @@ def render(db) -> str:
                 f"<th class=l>Час</th><th>Угод</th><th>Кращий APR</th><th>Контрактів</th></tr>{hist}</table></div>")
         mine = _mine_rows(db)
         nmine = sum(1 for r in storage.my_positions(db) if r["status"] in tracking.LIVE)
+        secs = nav.sections([("sec-mine", "Мої угоди", nmine), ("sec-hedge", "Зворотний хедж", len(hedges)),
+                             ("sec-cross", "Між майданчиками", len(cross))]
+                            + ([("sec-ladder", "Драбина", len(ladder))] if ladder else [])
+                            + ([("sec-digital", "Проти спреду", len(digital))] if digital else [])
+                            + [("sec-more", "Більше", None)])
         body = (ticker + kpis + bar
-                + _section("Мої угоди", "ті, де натиснуто «✅ Я зайшов» · оновлюються кожен скан", nmine, mine)
-                + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges))
-                + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross))
+                + _section("Мої угоди", "ті, куди ти зайшов · оновлюються кожен скан", nmine, mine, "sec-mine")
+                + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges),
+                           "sec-hedge")
+                + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross), "sec-cross")
                 + (_section("Драбина рівнів", "один майданчик: легша подія дешевша за важчу", len(ladder),
-                            _pair_rows(ladder, ladder=True)) if ladder else "")
+                            _pair_rows(ladder, ladder=True), "sec-ladder") if ladder else "")
                 + (_section("Ставка проти спреду", "Kalshi «вище X» + опціонний спред, та сама експірація",
-                            len(digital), _digital_rows(digital)) if digital else "")
-                + "<section>"
+                            len(digital), _digital_rows(digital), "sec-digital") if digital else "")
+                + "<section id=sec-more><h2>Більше</h2>"
                 + _more(f"Майже пройшли <span class=dim>{len(near)}</span>", _near_rows(near[:15]))
                 + (_more(f"Ризиковий напрям між майданчиками <span class=dim>{len(risky)}</span>",
                          "<p class=muted>YES Kalshi + NO Polymarket: торкання лише на Binance програє обидві ноги. "
@@ -795,8 +803,8 @@ def render(db) -> str:
     now = datetime.now(UTC).strftime("%d.%m.%Y %H:%M")
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Crypto arb · ставки ↔ опціони</title>
-{FONTS}<style>{CSS}</style><script>{JS}</script></head><body><main>
-<header><h1>Crypto arb <span>· ставки ↔ опціони</span></h1><div class=chips>{head}<a class='btn' href="sim.html" style="margin:0">Симуляція ≤7 дн →</a><a class='btn go' href="trade.html" style="margin:0">Мої угоди →</a></div></header>
+{FONTS}<style>{CSS}{nav.CSS}</style><script>{JS}{nav.JS}</script></head><body>
+{nav.bar("deals", nav.counts(db), head)}{secs}<main>
 {body}
 <p class=foot>Згенеровано {now} UTC. Скринінг, не торговий сигнал. Рішення і виконання — вручну.
 <a href="../">Турнірний сканер →</a></p>

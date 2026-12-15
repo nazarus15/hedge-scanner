@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from test_crypto_arb import F0, NOW, FakeVenues, Level, contract, option, price_pair
 
-from crypto_arb import rules, sim, storage, trade, verify
+from crypto_arb import nav, rules, sim, storage, trade, verify
 from crypto_arb.collectors import settle
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.export import render
@@ -342,3 +342,22 @@ def test_pages_show_conditions_and_checks(tmp_path):
     pk = next(k for k in ch if k.startswith("p"))
     assert ch[pk]["verify"] is None and ch[pk]["checks"]
     assert "loadChecks" in trade.page(trade.data(db, NOW))
+
+
+def test_navigation_is_shared_by_all_pages(tmp_path):
+    db = storage.connect(tmp_path / "n.db")
+    opp = _opp()
+    res = SimpleNamespace(started=NOW, opportunities=[opp], cross=[], digital=[], ladder=[], rejected=[],
+                          stats={}, health={}, spots={"BTC": 60000.0})
+    storage.save_run(db, res)
+    n = nav.counts(db)
+    assert n == {"deals": 1, "mine": 0, "sim": 0}
+    pages = {"deals": render(db), "mine": trade.page(trade.data(db, NOW)), "sim": sim.page(db, NOW)}
+    for active, html in pages.items():
+        assert html.count("class=topnav") == 1 and html.count("class=botnav") == 1
+        on = [k for k, href, *_ in nav.TABS if f"class='t on' href='{href}'" in html]
+        assert on == [active]                                             # exactly one tab is current
+        assert "sim.html" in html and "trade.html" in html
+    assert "<b class=cnt>1</b>" in pages["deals"]                         # the deals count
+    assert "id=sec-hedge" in pages["deals"] and "href='#sec-hedge'" in pages["deals"]
+    assert "href='#sec-open'" in pages["sim"]

@@ -50,4 +50,5 @@ ignore = ["PLR0913", "PLR2004"]
 "src/crypto_arb/export.py" = ["E501"]  # HTML template lines
 "src/crypto_arb/trade.py" = ["E501"]  # the page: HTML, CSS and JS lines
 "src/crypto_arb/sim.py" = ["E501"]  # the simulation page: HTML lines
+"src/crypto_arb/nav.py" = ["E501"]  # the navigation: CSS and JS lines
 "src/crypto_arb/rules.py" = ["E501"]  # the owner-facing texts of each check
