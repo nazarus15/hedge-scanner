@@ -93,14 +93,33 @@ GROUPS = [("reverse_hedge", "🛡 Хедж ставка + опціон"), ("cros
           ("ladder", "🪜 Драбина рівнів"), ("digital_spread", "🎯 Ставка проти спреду")]
 
 
+HOT_APR = 0.50      # above this APR a post is flagged with HOT in its first line (the notification preview)
+HOT = "‼️"
+
+
+def hot(o: Opportunity) -> bool:
+    """APR above HOT_APR. Deals shorter than 2 days show no APR (it is meaningless there), so never hot."""
+    return o.days >= 2 and o.apr > HOT_APR
+
+
+def headline(o: Opportunity) -> str:
+    """First line of a new-deal post: a hot deal says so before anything else, so the preview shows it."""
+    return f"{HOT} APR {o.apr:.0%} · Нова зв'язка" if hot(o) else "🆕 Нова зв'язка"
+
+
 def one_line(o: Opportunity) -> str:
-    """'🛡 BTC ↑65,000 · до 01.01 — +$7.27 · APR 19% · 17 дн', the name links to the page card."""
-    return f"{title(o, f'{PAGE}#{o.anchor}')[2:]} — <b>{_money(o.min_profit)}</b> · {_rate(o)}"
+    """'🛡 BTC ↑65,000 · до 01.01 — +$7.27 · APR 19% · 17 дн', the name links to the page card;
+    a hot deal starts with HOT."""
+    line = f"{title(o, f'{PAGE}#{o.anchor}')[2:]} — <b>{_money(o.min_profit)}</b> · {_rate(o)}"
+    return f"{HOT} {line}" if hot(o) else line
 
 
 def digest(deals: list[Opportunity], now: datetime) -> list[str]:
     """Hourly digest split into messages under the Telegram limit."""
-    head = f"🕐 <b>Зведення · {now:%d.%m %H:%M} UTC</b>\nЗараз можна відкривати: {len(deals)}"
+    n_hot = sum(1 for o in deals if hot(o))
+    head = (f"{HOT + ' ' if n_hot else ''}🕐 <b>Зведення · {now:%d.%m %H:%M} UTC</b>\n"
+            f"Зараз можна відкривати: {len(deals)}"
+            + (f" · {HOT} APR понад {HOT_APR:.0%}: {n_hot}" if n_hot else ""))
     tail = f"\n\n<a href=\"{PAGE}\">Усі угоди на сайті</a>\n<i>{MANUAL}</i>"
     if not deals:
         return [f"{head}\n\nЗараз жодна зв'язка не проходить фільтри.{tail}"]
@@ -246,7 +265,7 @@ def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
 
     enter = f"{TRADE}#/d/"
     for o in fresh[:MAX_NEW_PER_RUN]:
-        if tg.send("🆕 Нова зв'язка\n\n" + format_opportunity(o, enter)):
+        if tg.send(headline(o) + "\n\n" + format_opportunity(o, enter)):
             posted["new"] += 1
             announce(db, o)
     if len(fresh) > MAX_NEW_PER_RUN:

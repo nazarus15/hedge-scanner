@@ -166,3 +166,19 @@ def test_outbox_queues_posts_for_after_deploy(tmp_path):
 def test_posts_without_trading_signal_line():
     msgs = channel.digest(_res().opportunities, NOW)
     assert "не торговий сигнал" not in msgs[-1] and "Рішення і виконання — вручну" in msgs[-1]
+
+
+def test_hot_apr_is_flagged_in_the_first_line():
+    """APR > 50% (deals of 2+ days): the post's first line — the notification preview — starts with ‼️."""
+    o = _res().opportunities[0]
+    hot = SimpleNamespace(apr=0.87, days=10)
+    assert channel.hot(hot) and channel.headline(hot) == "‼️ APR 87% · Нова зв'язка"
+    assert not channel.hot(SimpleNamespace(apr=0.50, days=10))          # strictly above 50%
+    assert not channel.hot(SimpleNamespace(apr=5.0, days=1))            # under 2 days: APR is not shown
+    assert channel.headline(SimpleNamespace(apr=0.2, days=10)) == "🆕 Нова зв'язка"
+    assert not channel.hot(o)                                            # fixture: APR 33% over 30 days
+    calm = channel.digest([o], NOW)[0]
+    assert "‼️" not in calm
+    fast = replace(o, days=10.0)                                         # same profit in 10 days: APR ~100%
+    msg = channel.digest([o, fast], NOW)[0]
+    assert msg.startswith("‼️ 🕐") and "‼️ APR понад 50%: 1" in msg and msg.count("• ‼️ ") == 1
