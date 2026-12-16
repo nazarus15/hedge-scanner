@@ -83,6 +83,10 @@ def cmd_scan(a) -> int:
             print(f"bot: {bot.poll(db, tg, now)} commands")
         except Exception as e:  # noqa: BLE001 - the bot must not lose the scan
             print(f"::warning::bot: {e}")
+    from .execution import void_invalid
+
+    for line in void_invalid(db, now):
+        print(f"sim: {line}")
     events = paper.monitor(res, venues, now)
     send_events(events, **kw)
     for ev in paper.sim:

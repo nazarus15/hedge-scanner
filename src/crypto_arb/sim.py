@@ -17,7 +17,7 @@ from .execution import plan_of
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
           "closed": "розраховано", "cancelled": "скасовано",
-          "early": "закрито достроково"}
+          "early": "закрито достроково", "invalid": "⛔ недійсна (помилка даних)"}
 NAMES = {"reverse_hedge": "Зворотний хедж", "cross_venue": "Між майданчиками", "ladder": "Драбина",
          "digital_spread": "Ставка проти спреду", "mirror_hedge": "Дзеркальний хедж ⚠️"}
 
@@ -130,7 +130,7 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
             f"<div class=sub>{escape(NAMES.get(p['strategy'], p['strategy']))} · {escape(c['venue'])}</div></td>"
             f"<td>{_ts(r['opened'])}</td><td>{_ts(c['window_end'])}"
             f"<div class=sub>{'' if left <= 0 else f'{left:.1f} дн'}</div></td>"
-            f"<td>{'⛔ недійсна (помилка даних)' if audit.invalid(p) else escape(STATUS.get(r['status'], r['status']))}</td><td>${p['capital']:,.0f}</td>"
+            f"<td>{escape(STATUS['invalid'] if audit.invalid(p) else STATUS.get(r['status'], r['status']))}</td><td>${p['capital']:,.0f}</td>"
             f"<td class=good>{_usd(p.get('min_profit'))}</td><td class={_cls(val)}>{_usd(val)}</td>"
             f"<td>{sm['icon']}</td><td>{ver}</td><td class=tg>▸</td></tr>"
             f"<tr class=det hidden><td colspan=11>{detail}</td></tr>")

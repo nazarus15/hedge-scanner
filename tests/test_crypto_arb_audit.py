@@ -138,3 +138,24 @@ def test_impossible_quotes_void_the_deal_and_every_position_has_a_page(tmp_path)
     assert o["id"] == pid and o["source"] == "sim" and o["invalid"] and not d["positions"]
     assert trade.checks(db, NOW + timedelta(hours=3))[f"p{pid}"]["audit"]["icon"] == "❌"
     assert f"trade.html#/p/{pid}" in sim.page(db, NOW + timedelta(hours=3))
+
+
+def test_the_stored_record_of_an_impossible_deal_is_voided(tmp_path):
+    """The scan rewrites such a record itself (live #78 kept +$44,723 in the data until then): status invalid,
+    P&L 0, the old result kept in the history; a sound position is left alone."""
+    from crypto_arb.execution import void_invalid  # noqa: PLC0415
+
+    opp = _mirror()
+    db, pid = _closed(tmp_path, opp, "early", 44000.0, ["early close: $44000.00 now vs plan $40000.00"], hours=2)
+    assert void_invalid(db, NOW + timedelta(hours=3)) == []
+    p = json.loads(storage.get_position(db, pid)["plan"])
+    p["mirror"]["bid"] = p["mirror"]["buyback"] * 10
+    storage.update_plan(db, pid, p)
+    (line,) = void_invalid(db, NOW + timedelta(hours=3))
+    r = storage.get_position(db, pid)
+    assert line.startswith(f"#{pid} voided") and (r["status"], r["pnl"]) == ("invalid", 0.0)
+    assert "was early, P&L $+44,000.00" in r["events"]
+    assert void_invalid(db, NOW + timedelta(hours=4)) == []                   # once
+    s = sim.summary(storage.sim_positions(db, 10))
+    assert (s["closed"], s["pnl"], s["invalid"]) == (0, 0.0, 1)
+    assert "недійсна" in sim.page(db, NOW + timedelta(hours=4))

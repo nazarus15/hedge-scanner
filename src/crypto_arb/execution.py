@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
-from . import storage
+from . import audit, storage
 from .fees import option_fee
 from .models import TOUCH_DOWN, Opportunity
 from .pricing import bs_price
@@ -20,6 +20,21 @@ from .pricing import bs_price
 TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
 PENDING_HOURS = 24.0        # maker: a limit not filled by then -> finish the trade at market or cancel
+
+
+def void_invalid(db, now: datetime) -> list[str]:
+    """Positions built on quotes that could not be real (audit.invalid) never existed: their stored result is
+    replaced by a void with 0 P&L, so every page and total shows the corrected record (live #78)."""
+    out = []
+    for r in db.execute("SELECT * FROM paper_positions WHERE status != 'invalid'").fetchall():
+        why = audit.invalid(json.loads(r["plan"]))
+        if not why:
+            continue
+        was = f"{r['status']}, P&L ${(r['pnl'] if r['pnl'] is not None else r['mtm'] or 0.0):+,.2f}"
+        storage.update_position(db, r["id"], status="invalid", pnl=0.0, mtm=0.0, now=now,
+                                event=f"voided (was {was}): impossible quotes")
+        out.append(f"#{r['id']} voided: {why}")
+    return out
 
 
 def plan_of(o: Opportunity, capital_cap: float) -> dict:
