@@ -1,6 +1,7 @@
 """Mirror hedge (mirror.py: YES + a sold option, risky, simulation only) and the early close of simulations."""
 
 import json
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -17,7 +18,7 @@ from crypto_arb.models import TOUCH_UP
 def _pair(yes_ask=0.20):
     """Up barrier 70,000 in 7 days, spot 60,000; a call at 70,000 expiring in 6 days, bid $1,000."""
     c = contract(kind=TOUCH_UP, level=70000.0, yes_bid=yes_ask - 0.01, yes_ask=yes_ask, days=7)
-    o = option(strike=70000.0, ask=1050.0, bid=1000.0, days=6, opt_type="call")
+    o = replace(option(strike=70000.0, ask=1050.0, bid=1000.0, days=6, opt_type="call"), bid_size=50.0)
     return c, o
 
 
@@ -125,6 +126,8 @@ def test_early_close_when_closing_now_beats_the_plan(tmp_path):
     ex.monitor(_res([_pair()[0]], [flat]), FakeVenues([], [], {}, {}), NOW + timedelta(hours=1))
     assert storage.get_position(db, pid)["status"] == "open"              # now worse than the plan: hold
     ex.monitor(_res([rich], [cheap], 69000.0), FakeVenues([], [], {}, {}), NOW + timedelta(hours=2))
+    assert storage.get_position(db, pid)["status"] == "open"   # one scan is not enough: the one before was below
+    ex.monitor(_res([rich], [cheap], 69000.0), FakeVenues([], [], {}, {}), NOW + timedelta(hours=2, minutes=5))
     r = storage.get_position(db, pid)
     fees = sum(lg["est_fee_usd"] for lg in p["legs"])
     assert r["status"] == "early" and r["pnl"] == pytest.approx(r["mtm"] - fees) and r["pnl"] > opp.min_profit
@@ -142,3 +145,20 @@ def test_mirror_rules_and_scenarios():
     assert rows[1]["hi"] == pytest.approx(d["profit_not_touched"] + d["n_contracts"], abs=0.01)
     ids = {x["id"]: x["lvl"] for x in rules.check(d, now=NOW)}
     assert ids["model"] == "risk" and ids["strike"] == "ok" and ids["cover"] == "ok" and ids["margin"] == "warn"
+
+
+def test_implausible_quotes_are_no_deal():
+    """Live #78: a Binance XRP call quoted per 100-coin contract (0.22) was read as $0.22 per XRP, ten times the
+    worst buyback at the barrier (0.021): a $44k 'profit'. A bid above the buyback, a crossed book or a bid of
+    unknown size is a data error, never an edge."""
+    c, o = _pair()
+    bb = mirror.buyback(c, o, NOW, 1.25)
+    assert mirror.implausible(c, o, NOW, 1.25) is None
+    rich = replace(o, bid=bb * 1.01, ask=bb * 1.05)
+    assert mirror.implausible(c, rich, NOW, 1.25) == "bid above the buyback at the barrier"
+    assert mirror.top_edge(c, rich, NOW, 1.25) is None
+    assert mirror.price(c, rich, [Level(0.05, 500)], 60000.0, NOW, 1.25, 1e9) is None
+    nosize = replace(o, bid_size=None)
+    assert mirror.implausible(c, nosize, NOW, 1.25) == "no bid size" and mirror.top_edge(c, nosize, NOW, 1.25) is None
+    small = mirror.price(c, replace(o, bid_size=0.1), [Level(0.20, 500)], 60000.0, NOW, 1.25, 1e9)
+    assert small is None or small.option_qty <= 0.1 + 1e-9                  # the short never exceeds the bid

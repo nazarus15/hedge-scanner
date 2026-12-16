@@ -11,16 +11,18 @@ or the entry prices, close a part or all — the page writes as an action into a
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 from html import escape
 
 from . import audit, nav, rules, scenarios, storage, tracking
 from .models import option_url
 
+log = logging.getLogger(__name__)
 REPO = "nazarus15/hedge-scanner"
 BRANCH = "owner"
 NAMES = {"reverse_hedge": "Зворотний хедж", "cross_venue": "Між майданчиками", "ladder": "Драбина рівнів",
-         "digital_spread": "Ставка проти спреду"}
+         "digital_spread": "Ставка проти спреду", "mirror_hedge": "Дзеркальний хедж ⚠️"}
 VENUE = {"polymarket": "Polymarket", "kalshi": "Kalshi", "deribit": "Deribit", "okx": "OKX", "bybit": "Bybit",
          "binance": "Binance"}
 
@@ -53,7 +55,7 @@ def _common(p: dict) -> dict:
         "window_end": p["contract"]["window_end"], "kind": p["contract"]["kind"], "level": p["contract"]["level"],
         "capital": p["capital"], "min_profit": tracking.plan_min(p), "profit_nt": p["profit_not_touched"],
         "profit_t": p["profit_touched"], "apr": p.get("apr", 0.0), "days": p.get("days", 0.0),
-        "n": p["n"], "q2": tracking.second_qty(p), "limits": p["limits"], "orders": _legs(p),
+        "n": p["n"], "q2": tracking.second_qty(p), "limits": tracking.limits(p), "orders": _legs(p),
         "leg_names": tracking.leg_names(p), "recovery": p.get("recovery_level"), "anchor": p.get("anchor"),
         "execution": p.get("execution"),
     }
@@ -75,17 +77,31 @@ def data(db, now: datetime | None = None) -> dict:
                                    "branches": tracking.branches(p)})
     deals.sort(key=lambda d: (not d["live"], -d["apr"]))
     rows = storage.my_positions(db, 500)
-    positions = []
-    for r in rows:
-        st = tracking.stats(r, storage.get_marks(db, r["id"]), now)
-        p = st.pop("plan")
-        positions.append(st | _common(p) | {"signal_capital": p.get("signal_capital"), "mtm": r["mtm"],
-                                             "option": (p.get("option") or {}).get("instrument")})
+    positions = [_position(db, r, now) for r in rows]
+    # the scanner's own positions (auto, simulation): not the owner's, read-only, opened from the sim tab
+    others = []
+    for r in _others(db):
+        try:
+            others.append(_position(db, r, now) | {"source": r["source"]})
+        except (KeyError, TypeError, ValueError) as e:      # an odd old plan must not stop the export
+            log.warning("trade page: position %s skipped: %s", r["id"], e)
     applied = [{"id": a["id"], "ts": a["ts"], "ok": bool(a["ok"]), "result": a["result"]}
                for a in storage.applied_rows(db)]
     return {"generated": storage.iso(now), "scan": run["ts"] if run else None, "repo": REPO, "branch": BRANCH,
-            "deals": deals, "positions": positions, "summary": tracking.summary(rows), "applied": applied,
+            "deals": deals, "positions": positions, "others": others, "summary": tracking.summary(rows), "applied": applied,
             "nav": nav.counts(db)}
+
+
+def _position(db, r, now: datetime) -> dict:
+    st = tracking.stats(r, storage.get_marks(db, r["id"]), now)
+    p = st.pop("plan")
+    return st | _common(p) | {"signal_capital": p.get("signal_capital"), "mtm": r["mtm"],
+                              "option": (p.get("option") or {}).get("instrument"), "invalid": audit.invalid(p)}
+
+
+def _others(db) -> list:
+    return db.execute("SELECT * FROM paper_positions WHERE source != 'manual' AND status != 'cancelled' "
+                      "ORDER BY id DESC LIMIT 300").fetchall()
 
 
 def page(d: dict) -> str:
@@ -114,14 +130,17 @@ def checks(db, now: datetime | None = None) -> dict:
         if datetime.fromisoformat(p["contract"]["window_end"]) > now:
             out[r["anchor"]] = {"checks": rules.check(p, None, spots.get(p["coin"]), now),
                                 "scen": _scen(p)}
-    for r in storage.my_positions(db, 500):
+    for r in [*storage.my_positions(db, 500), *_others(db)]:
         p = json.loads(r["plan"])
         live = r["status"] in tracking.LIVE
         v = json.loads(r["verify"]) if r["verify"] else None
-        out[f"p{r['id']}"] = {"checks": rules.check(p, None, spots.get(p["coin"]) if live else None, now),
-                              "verify": v, "scen": _scen(p),
-                              "audit": None if live or r["status"] == "cancelled" else
-                              audit.report(r, p, storage.get_marks(db, r["id"]), v)}
+        try:
+            out[f"p{r['id']}"] = {"checks": rules.check(p, None, spots.get(p["coin"]) if live else None, now),
+                                  "verify": v, "scen": _scen(p),
+                                  "audit": None if live or r["status"] == "cancelled" else
+                                  audit.report(r, p, storage.get_marks(db, r["id"]), v)}
+        except (KeyError, TypeError, ValueError) as e:      # an odd old plan must not stop the export
+            log.warning("checks: position %s skipped: %s", r["id"], e)
     return out
 
 
@@ -207,7 +226,7 @@ const queue=()=>JSON.parse(LS[Q]||'[]'),saveQ=q=>LS[Q]=JSON.stringify(q);
 function toast(t,ms=5000){const e=document.createElement('div');e.innerHTML=t;$('#toast').appendChild(e);setTimeout(()=>e.remove(),ms)}
 function appliedMap(){const m={};(D.applied||[]).forEach(a=>m[a.id]=a);return m}
 function pendingFor(ref){const m=appliedMap();return queue().filter(a=>!m[a.id]&&(String(a.cid)===String(ref)||String(a.pid)===String(ref)))}
-function findPos(ref){return D.positions.find(p=>String(p.id)===String(ref)||(p.cid&&p.cid===String(ref)))}
+function findPos(ref){return[...D.positions,...(D.others||[])].find(p=>String(p.id)===String(ref)||(p.cid&&p.cid===String(ref)))}
 const KIND={enter:'зайти',amount:'змінити суму',prices:'ціни входу',reduce:'закрити частково',close:'закрити',note:'нотатка'};
 // ---- GitHub: actions.json on the owner branch ----
 const API=`https://api.github.com/repos/${D.repo}/contents/actions.json`;
@@ -278,7 +297,8 @@ const cid='c'+Date.now().toString(36);const a={kind:'enter',anchor,amount:c.amt,
 if(await act(a))location.hash='#/p/'+cid}
 function viewPos(ref){const p=findPos(ref),pend=pendingFor(ref);if(!p){const a=queue().find(x=>x.cid===ref&&x.kind==='enter');const res=a&&appliedMap()[a.id];
 return`<p class=crumbs><a href="#/">← усі угоди</a></p><div class=panel>${a?(res&&!res.ok?'⚠️ '+esc(res.result):`⏳ Вхід на ${money(+a.amount)} записано ${ago(a.ts)}. Позиція з'явиться після наступного скану (до ~5 хв) — сторінка оновиться сама.`):'Немає такої позиції.'}</div>`}
-let h=`<p class=crumbs><a href="#/">← усі угоди</a>${p.anchor?` · <a href="#/d/${p.anchor}">вікно сигналу</a>`:''}</p>`+head(p,`<div style="text-align:right"><span class='pill ${p.live?'good':cls(p.value)}' style="font-size:14px">#${p.id} · ${esc(p.status_ua)}</span><div class=sub style="margin-top:6px">зайшов ${dt(p.opened)}${p.closed?' · закрито '+dt(p.closed):''}</div></div>`);
+let h=`<p class=crumbs>${p.source?'<a href="sim.html">← симуляція</a>':'<a href="#/">← усі угоди</a>'}${p.anchor?` · <a href="#/d/${p.anchor}">вікно сигналу</a>`:''}</p>`+head(p,`<div style="text-align:right"><span class='pill ${p.live?'good':cls(p.value)}' style="font-size:14px">#${p.id} · ${esc(p.status_ua)}</span><div class=sub style="margin-top:6px">зайшов ${dt(p.opened)}${p.closed?' · закрито '+dt(p.closed):''}</div></div>`);
+if(p.invalid)h+=`<div class=pending style="color:var(--bad);border-color:var(--bad)">⛔ Угода недійсна: ${esc(p.invalid)}. Її результат не входить у статистику.</div>`;
 if(pend.length)h+=`<div class=pending>⏳ Чекають скану: ${pend.map(a=>esc(KIND[a.kind])+' ('+ago(a.ts)+')').join(', ')} — застосуються до ~5 хв.</div>`;
 h+=`<div class='panel big'><div class='kvs k6'>${kv('Вкладено',money(p.capital_in),p.signal_capital?pct(p.capital_in/p.signal_capital,0)+' сигналу':'')+kv('План',usd(p.plan_min),pct(p.plan_pct)+' за строк','good')+kv(p.live?'Зараз':'Результат',usd(p.value),spct(p.value_pct),cls(p.value))+kv('Від плану',p.of_plan==null?'—':pct(p.of_plan,0),p.best!=null?'max '+usd(p.best)+' · min '+usd(p.worst):'')+kv('Реалізовано',usd(p.realized),p.capital_in>p.capital?'закрито '+money(p.capital_in-p.capital):'частин не закривав',cls(p.realized))+kv('APR',p.apr_now==null?'—':pct(p.apr_now,0),p.apr_now==null?'від 3 дн · план '+pct(p.plan_apr,0):'план '+pct(p.plan_apr,0))}</div>
 <div style="margin-top:14px"><div class=sub>${p.held_days.toFixed(1)} дн у позиції${p.live?' · лишилось '+p.left_days.toFixed(1)+' дн':''}</div><span class=prog style="width:100%;height:8px;margin-top:6px;display:block"><i style="width:${(p.elapsed*100).toFixed(0)}%"></i></span></div></div>`;
@@ -289,7 +309,8 @@ h+=`<div class=grid><div><div class=panel><h3>Оцінка закриття, $</
 <div class=panel><h3>Сценарії до кінця</h3>${p.branches.map(b=>`<div class=prev><div class=r><span>${esc(b[0])}</span><b class=${cls(b[1])}>${usd(b[1])}</b></div></div>`).join('')}</div>
 <div class=panel><h3>Історія</h3><ul class=tl>${[...p.events].reverse().map(e=>`<li><span class=t>${dt(e.ts)}</span>${esc(e.event)}</li>`).join('')||'<li class=dim2>Подій ще немає.</li>'}</ul></div></div>
 <div>${manage(p)}</div></div>`;setTimeout(()=>{window._p=p;tab(window._tab||'reduce')},0);return h}
-function manage(p){if(!p.live)return`<div class=panel><h3>Керування</h3><p class=muted>Позиція закрита: ${esc(p.status_ua)}, результат <b class=${cls(p.value)}>${usd(p.value)}</b>.</p></div>`;
+function manage(p){if(p.source)return`<div class=panel><h3>${p.source==='sim'?'Симуляція':'Автотрекінг сканера'}</h3><p class=muted>Це позиція сканера, не твоя: ${p.live?'вона веде себе сама':'результат '+`<b class=${cls(p.value)}>${usd(p.value)}</b>`}. Керувати нічим.</p><p><a href="sim.html">← до симуляції</a></p></div>`;
+if(!p.live)return`<div class=panel><h3>Керування</h3><p class=muted>Позиція закрита: ${esc(p.status_ua)}, результат <b class=${cls(p.value)}>${usd(p.value)}</b>.</p></div>`;
 return`<div class=panel><h3>Керування</h3><div class=tabs>${[['reduce','Закрити частину'],['close','Закрити все'],['amount','Сума'],['prices','Ціни входу'],['note','Нотатка']].map(t=>`<button id=t_${t[0]} onclick="tab('${t[0]}')">${t[1]}</button>`).join('')}</div><div id=tb></div></div>
 <div class=panel><h3>Що робити руками</h3><p class=note style="color:var(--fg)">Сайт не торгує. Спершу зміни позицію на біржах, потім відзнач тут — і трекінг піде з новими числами.</p></div>`}
 function tab(t){window._tab=t;const p=window._p;if(!p||!p.live)return;document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.id==='t_'+t));const est=p.mtm;let h='';

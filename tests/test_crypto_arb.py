@@ -208,6 +208,18 @@ def test_binance_parse_synthetic():
     assert (q.opt_type, q.ask, q.mark_iv) == ("put", 320.0, 0.5)
 
 
+def test_binance_prices_are_per_coin():
+    """Binance quotes an option per contract of `unit` coins (XRP 100): $0.22 a contract is $0.0022 a coin."""
+    sym = {"symbol": "XRP-261218-0.8-C", "underlying": "XRPUSDT", "side": "CALL", "strikePrice": "0.8",
+           "expiryDate": 1798358400000, "unit": 100, "minQty": "0.01",
+           "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}]}
+    info = {"optionSymbols": [sym]}
+    tick = [{"symbol": "XRP-261218-0.8-C", "bidPrice": "0.22", "askPrice": "0.30"}]
+    (q,) = binance.parse("XRP", "XRP", info, tick, [], 0.745)
+    got = (q.bid, q.ask, q.tick, q.contract_unit, q.min_qty)
+    assert got == pytest.approx((0.0022, 0.003, 0.0001, 100, 1.0))
+
+
 # ---------- engine ----------
 
 def contract(venue="polymarket", kind=TOUCH_DOWN, level=55000.0, yes_bid=0.13, yes_ask=0.14, days=30, **kw):

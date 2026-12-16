@@ -18,12 +18,15 @@ STATUS = {
     "touched": "торкнулось",
     "not_touched": "не торкнулось",
     "cancelled": "скасована",
+    "early": "закрито достроково",
 }
 
 
 # monitor events are stored in English (logs); the owner reads them in Ukrainian
 EVENTS = [
     ("touched: option sold at ", "торкнулось — опціон продати (оцінка за bid "),
+    ("touched: no bid: option valued at intrinsic ",
+     "торкнулось — bid не було, опціон оцінено за внутрішньою вартістю "),
     ("touched with one leg filled", "торкнулось, коли виконалась лише одна нога"),
     ("resolved NO", "розрахунок: не торкнулось, NO = $1"),
     ("resolved", "розрахунок"),
@@ -41,6 +44,14 @@ def event_ua(e: str) -> str:
             rest = e[len(en) :]
             return ua + rest + (")" if ua.endswith("(оцінка за bid ") else "")
     return e
+
+
+def limits(p: dict) -> dict:
+    """Entry prices of the two legs: the maker limits, or (older taker plans) the legs' own prices."""
+    if p.get("limits"):
+        return p["limits"]
+    lg = p.get("legs") or []
+    return {"bet": lg[0]["limit_price"] if lg else None, "opt": lg[1]["limit_price"] if len(lg) > 1 else None}
 
 
 def plan_min(p: dict) -> float:
@@ -113,11 +124,12 @@ def stats(row, marks: list, now: datetime) -> dict:
     pm = plan_min(p) + got
     last = marks[-1] if marks else None
     bet_name, opt_name = leg_names(p)
+    lim = limits(p)
     legs = [
-        {"name": bet_name, "entry": p["limits"]["bet"], "now": last["bet"] if last else None, "qty": p["n"]},
+        {"name": bet_name, "entry": lim["bet"], "now": last["bet"] if last else None, "qty": p["n"]},
         {
             "name": opt_name,
-            "entry": p["limits"]["opt"],
+            "entry": lim["opt"],
             "now": last["opt"] if last else None,
             "qty": second_qty(p),
         },

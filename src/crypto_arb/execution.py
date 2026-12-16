@@ -253,8 +253,10 @@ class PaperExecutor:
             fee = option_fee(value / q if q else 0.0, spot or p["contract"]["level"], q,
                              opt["fee_rate"], opt["fee_cap"])
             pnl = value - fee - cap
-            storage.update_position(self.db, pid, status="touched", pnl=pnl,
-                                    event=f"touched: option sold at {bid:.2f}", now=now)
+            how = f"option sold at {bid:.2f}" if bid else (
+                f"no bid: option valued at intrinsic {value / q if q else 0.0:.2f} on spot {spot:g}" if value
+                else "option sold at 0.00")
+            storage.update_position(self.db, pid, status="touched", pnl=pnl, event=f"touched: {how}", now=now)
             return (f"📄 paper {title}: ТОРКНУЛОСЬ — опціон продано, P&L ${pnl:+.2f} "
                     f"(план B ${p['profit_touched']:+.2f})")
         if st["closed"] and st["yes_won"] is False:
@@ -289,6 +291,11 @@ class PaperExecutor:
         now_val = cur["mtm"] - exit_fees
         plan = p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"]))
         if now_val <= 0 or now_val <= plan + self.early_gain:
+            return None
+        # confirmed only by the previous scan too: one scan's quotes can be stale, crossed or in wrong units
+        # (live #78 jumped from +$3k to +$44.7k in one scan), and the legs are quoted minutes apart
+        prev = [m["mtm"] for m in storage.get_marks(self.db, row["id"]) if m["mtm"] is not None]
+        if not prev or prev[-1] - exit_fees <= max(plan + self.early_gain, 0.0):
             return None
         storage.update_position(self.db, row["id"], status="early", pnl=now_val, now=now,
                                 event=f"early close: ${now_val:.2f} now vs plan ${plan:.2f}")
@@ -338,6 +345,7 @@ class PaperExecutor:
         if cost is None or st.get("yes_bid") is None:
             return None
         mtm = n * st["yes_bid"] - yes + kept - cost
+        self._px = {"bet": st["yes_bid"], "opt": cost / q if q else None}
         storage.update_position(self.db, pid, mtm=mtm, now=now)
         return None
 

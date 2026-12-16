@@ -68,8 +68,21 @@ def ratio(c, o: OptionQuote, now: datetime, iv_up: float) -> float:
     return (o.bid - _fee(o, o.bid)) / (bb + _fee(o, bb)) if bb > 0 else 0.0
 
 
+def implausible(c, o: OptionQuote, now: datetime, iv_up: float) -> str | None:
+    """Why the quote cannot be real, or None. The option is beyond the barrier, so at the touch it is worth at
+    least what it is worth now: a bid above the worst buyback means broken data (wrong units, a stale or
+    crossed book), not an edge. Without the size of the bid the short cannot be sized: skipped too."""
+    if not o.bid_size:
+        return "no bid size"
+    if o.bid >= buyback(c, o, now, iv_up):
+        return "bid above the buyback at the barrier"
+    if o.ask and o.bid > o.ask:
+        return "crossed book"
+    return None
+
+
 def top_edge(c, o: OptionQuote, now: datetime, iv_up: float) -> float | None:
-    if not c.yes_ask:
+    if not c.yes_ask or implausible(c, o, now, iv_up):
         return None
     return ratio(c, o, now, iv_up) - c.yes_ask - bet_fee_rate(c)(c.yes_ask)
 
@@ -81,11 +94,10 @@ def price(c, o: OptionQuote, yes_asks: list[Level], spot: float, now: datetime, 
     fb = _fee(o, bb)
     fs = _fee(o, o.bid)
     r = (o.bid - fs) / (bb + fb) if bb > 0 else 0.0
-    if r <= 0:
+    if r <= 0 or implausible(c, o, now, iv_up):
         return None
     fee = bet_fee_rate(c)
-    q_max = (o.bid_size or 0.0)
-    n_cap = q_max * (bb + fb) if q_max else float("inf")
+    n_cap = o.bid_size * (bb + fb)          # the short is no larger than the bid it is sold into
     n = 0.0
     for lv in yes_asks:
         if lv.price + fee(lv.price) >= r:

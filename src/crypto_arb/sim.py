@@ -45,8 +45,10 @@ def value(r) -> float | None:
 
 def summary(rows) -> dict:
     live = [r for r in rows if r["status"] in ("open", "pending")]
-    done = [r for r in rows if r["status"] in ("touched", "not_touched", "closed", "early")]
     plans = {r["id"]: json.loads(r["plan"]) for r in rows}
+    bad = [r for r in rows if audit.invalid(plans[r["id"]])]          # deals that never existed: no totals
+    rows = [r for r in rows if not audit.invalid(plans[r["id"]])]
+    done = [r for r in rows if r["status"] in ("touched", "not_touched", "closed", "early")]
     ver = [json.loads(r["verify"]) for r in done if r["verify"]]
     by: dict[str, dict] = {}
     for r in done:
@@ -67,6 +69,7 @@ def summary(rows) -> dict:
         "touched": sum(r["status"] == "touched" for r in done),
         "early": sum(r["status"] == "early" for r in done),
         "cancelled": sum(r["status"] == "cancelled" for r in rows),
+        "invalid": len(bad),
         "verified": sum(1 for v in ver if v.get("final")),
         "agree": sum(1 for v in ver if v.get("final") and v.get("agree") is not False and v.get("lvl") == "ok"),
         "mismatch": sum(1 for v in ver if v.get("lvl") == "warn"),
@@ -112,7 +115,8 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
     ver = escape(v["verdict"]) if v else ("—" if r["status"] in ("open", "pending", "cancelled") else "⏳")
     events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in json.loads(r["events"] or "[]"))
     second = (p.get("option") or {}).get("instrument") or (p.get("other") or {}).get("title", "")
-    detail = (f"<p><a href='{escape(c.get('url', ''), quote=True)}' target=_blank rel=noopener>"
+    detail = (f"<p><a class=open href='trade.html#/p/{r['id']}'>Відкрити сторінку угоди #{r['id']} →</a></p>"
+              f"<p><a href='{escape(c.get('url', ''), quote=True)}' target=_blank rel=noopener>"
               f"{escape(c['title'])}</a> · {escape(second)}</p>"
               f"<p class=muted>Капітал ${p['capital']:,.2f} · не торкн. {_usd(p['profit_not_touched'])} · "
               f"торкн. {_usd(p['profit_touched'])} · гарантовано {_usd(p.get('min_profit'))}</p>"
@@ -126,7 +130,7 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
             f"<div class=sub>{escape(NAMES.get(p['strategy'], p['strategy']))} · {escape(c['venue'])}</div></td>"
             f"<td>{_ts(r['opened'])}</td><td>{_ts(c['window_end'])}"
             f"<div class=sub>{'' if left <= 0 else f'{left:.1f} дн'}</div></td>"
-            f"<td>{escape(STATUS.get(r['status'], r['status']))}</td><td>${p['capital']:,.0f}</td>"
+            f"<td>{'⛔ недійсна (помилка даних)' if audit.invalid(p) else escape(STATUS.get(r['status'], r['status']))}</td><td>${p['capital']:,.0f}</td>"
             f"<td class=good>{_usd(p.get('min_profit'))}</td><td class={_cls(val)}>{_usd(val)}</td>"
             f"<td>{sm['icon']}</td><td>{ver}</td><td class=tg>▸</td></tr>"
             f"<tr class=det hidden><td colspan=11>{detail}</td></tr>")
@@ -197,7 +201,9 @@ def page(db, now: datetime | None = None) -> str:
     ver = (f"<p class=muted>Перевірено розрахунків: {s['verified']} з {s['closed']}; підтверджено {s['agree']}, "
            f"розбіжностей {s['mismatch']}. Закрито достроково {s['early']} (вигідніше за план). "
            f"Торкнулось {s['touched']}, скасовано (ліміти не виконались) "
-           f"{s['cancelled']}.</p>")
+           f"{s['cancelled']}."
+           + (f" <b>Недійсних (помилка даних, поза статистикою): {s['invalid']}.</b>" if s["invalid"] else "")
+           + "</p>")
     by = "".join(f"<tr><td class=l>{escape(NAMES.get(k, k))}</td><td>{x['n']}</td><td>{x['wins']}</td>"
                  f"<td class={_cls(x['pnl'])}>{_usd(x['pnl'])}</td><td>{_usd(x['plan'])}</td>"
                  f"<td>{(x['pnl'] / x['cap'] if x['cap'] else 0):+.2%}</td></tr>" for k, x in s["by"].items())

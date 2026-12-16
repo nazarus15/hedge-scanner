@@ -1,5 +1,8 @@
 """Binance European options (USDT, 08:00 UTC).
 
+Prices are quoted per contract of `unit` coins (XRP 100, DOGE 1000, BTC 1): converted to USD per 1 coin
+and coin units, as every other venue (a 0.22 bid on an XRP contract is $0.0022 per XRP).
+
 UNVERIFIED against live responses: Binance returns HTTP 451 to US IPs (GitHub Actions, the dev container).
 Field names follow the public eapi v1 docs; run on an EU server and capture fixtures.
 """
@@ -36,15 +39,17 @@ def parse(coin: str, base: str, info: dict, tickers: list[dict], marks: list[dic
         s = meta.get(t.get("symbol"))
         if not s:
             continue
-        bid, ask = fnum(t.get("bidPrice")), fnum(t.get("askPrice"))
         unit = float(s.get("unit") or 1)
+        bid, ask = fnum(t.get("bidPrice")), fnum(t.get("askPrice"))
+        bid, ask = (bid / unit if bid else None), (ask / unit if ask else None)
         out.append(OptionQuote(
             venue="binance", coin=coin, instrument=s["symbol"],
             opt_type="put" if s["side"] == "PUT" else "call",
             strike=float(s["strikePrice"]), expiry=ts_ms(s["expiryDate"]), bid=bid or None, ask=ask or None,
             bid_size=None, ask_size=None, mark_iv=iv.get(s["symbol"]), index=index,
             min_qty=float(s.get("minQty") or 0.01) * unit, qty_step=float(s.get("minQty") or 0.01) * unit,
-            settlement="linear", fee_rate=rate, fee_cap=cap, tick=_tick(s),
+            settlement="linear", fee_rate=rate, fee_cap=cap, tick=_tick(s) / unit,
+            contract_unit=unit,
         ))
     return out
 
@@ -58,4 +63,5 @@ def _tick(s: dict) -> float:
 
 def asks(http: Http, q: OptionQuote) -> list[Level]:
     d = http.get(f"{API}/depth", params={"symbol": q.instrument, "limit": 20})
-    return [Level(float(p), float(s)) for p, s in d.get("asks") or []]
+    unit = q.contract_unit or 1.0
+    return [Level(float(p) / unit, float(s) * unit) for p, s in d.get("asks") or []]

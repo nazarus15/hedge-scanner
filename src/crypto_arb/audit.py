@@ -16,6 +16,7 @@ STATUS = {"touched": "торкнулось", "not_touched": "не торкнул
 ICON = {"ok": "✅", "info": "ℹ️", "warn": "⚠️", "risk": "❌"}
 LEVELS = ("risk", "warn", "info", "ok")
 RE_SOLD = re.compile(r"touched: option sold at ([\d.]+)")
+RE_INTR = re.compile(r"no bid: option valued at intrinsic ([\d.]+) on spot ([\d.]+)")
 RE_BACK = re.compile(r"touched: short option closed for \$([\d.]+)")
 RE_LEG = re.compile(r"legging: (\w+) leg bought at market ([\d.e+-]+), \+\$([\d.]+)")
 RE_EARLY = re.compile(r"early close: \$(-?[\d.]+) now vs plan \$(-?[\d.]+)")
@@ -62,6 +63,16 @@ def _cover(p: dict) -> float | None:
 
 def _fees(p: dict) -> float:
     return sum(lg.get("est_fee_usd") or 0.0 for lg in p.get("legs", []))
+
+
+def invalid(p: dict) -> str | None:
+    """Why the deal never existed (its quotes could not be real), or None. Such positions are shown but kept
+    out of every total."""
+    m = p.get("mirror") or {}
+    if p.get("strategy") == "mirror_hedge" and m.get("bid") and m.get("buyback") is not None and m["bid"] >= m["buyback"]:
+        return (f"проданий опціон «коштував» ${m['bid']:g}/монета — більше за найгірший викуп на рівні "
+                f"${m['buyback']:.4g}: так не буває (котирування в інших одиницях або зламаний стакан)")
+    return None
 
 
 def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> dict:  # noqa: PLR0912, PLR0915 - one report
@@ -227,6 +238,27 @@ def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> di
             + ("." if abs(d) <= tol else f": різниця {_usd(d)}."))
     if v and v.get("agree") is False:
         add("risk", "Біржа і ціна монети розходяться", "Результат біржі не збігається з незалежною ціною — перевір вручну.")
+    # ---------- checks: are the numbers real ----------
+    bad = invalid(p)
+    if bad:
+        add("risk", "Угода недійсна — помилка даних", bad[0].upper() + bad[1:] + ". Результат не входить у статистику.")
+    if len(vals) >= 2:
+        jump = max(abs(b_ - a_) for a_, b_ in zip(vals, vals[1:], strict=False))
+        add("ok" if jump <= 0.25 * cap else "warn", "Оцінка без стрибків",
+            f"Найбільша зміна між сусідніми сканами {_usd(jump)}" + ("." if jump <= 0.25 * cap else
+            " — понад чверть капіталу за 5 хв: перевір котирування цього скану."))
+    if st == "early" and closed:
+        m = RE_EARLY.search(ev)
+        prior = [x for x in marks if x["mtm"] is not None and _t(x["ts"]) and _t(x["ts"]) < closed]
+        if m and prior:
+            ok2 = prior[-1]["mtm"] - _fees(p) > float(m.group(2))
+            add("ok" if ok2 else "warn", "Перевага підтверджена двома сканами",
+                f"Скан перед закриттям теж давав {_usd(prior[-1]['mtm'] - _fees(p))} після комісій." if ok2 else
+                f"Скан перед закриттям давав лише {_usd(prior[-1]['mtm'] - _fees(p))}: закрито за котируваннями одного скану.")
+        elif m:
+            add("info", "Перевага підтверджена двома сканами", "Оцінок до закриття не записано (шлях пишеться з 16.12) — підтвердити нема чим.")
+    if held_h is not None and held_h < 48 and cap and pnl / cap > 0.5 and strategy != "digital_spread":
+        add("warn", "Результат неправдоподібно великий", f"{roi:+.0%} на капітал за {_dur(held_h)} у захищеній угоді — перевір котирування.")
     chk.sort(key=lambda x: LEVELS.index(x["lvl"]))
 
     # ---------- story ----------
@@ -259,6 +291,12 @@ def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> di
                          "а опціон уже нічого не вартий — втрачено капітал. Це сценарій «торкнулось після експірації "
                          "опціону», який план враховував лише як очікувану втрату.")
             sold = None
+        elif RE_INTR.search(ev) or (sold and float(sold.group(1)) == 0 and pnl + cap > 1.0):
+            mi = RE_INTR.search(ev)
+            story.append("Рівень торкнули, але в скані не було bid на опціон: його оцінено за внутрішньою вартістю"
+                         + (f" {_px(float(mi.group(1)))}/монета при споті {_px(float(mi.group(2)))}" if mi else "")
+                         + ". Це оптимістично: глибоко в грошах без покупців реальний продаж буде нижчим.")
+            sold = None
         elif sold and float(sold.group(1)) == 0:
             story.append("Опціон «продано» за $0: у скані не було bid, а спот не дав внутрішньої вартості — "
                          "реальний продаж міг дати більше, перевір стакан.")
@@ -290,6 +328,8 @@ def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> di
         story.append("Обидва ринки розраховано: " + ("заплатив YES." if won else "заплатив NO." if won is False else "чекає біржі."))
     elif st == "closed" and strategy == "digital_spread":
         story.append("Ставка й спред розраховані на експірації" + (" (оцінка за спотом)." if "estimate" in ev else "."))
+    if bad:
+        story.insert(0, "⛔ Цієї угоди насправді не було: " + bad + ". Її «прибуток» — артефакт даних, у статистику не входить.")
     for note in (v or {}).get("notes", []):
         story.append(note)
     diff = pnl - plan

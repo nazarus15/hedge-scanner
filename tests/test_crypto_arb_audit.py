@@ -116,3 +116,25 @@ def test_option_expiring_right_after_entry_and_unfilled_hedge(tmp_path):
     r = storage.get_position(db, pid)
     rep = audit.report(r, json.loads(r["plan"]), [], None)
     assert by(rep)["Хедж не встиг відкритись"]["lvl"] == "risk" and "так і не виконався" in " ".join(rep["story"])
+
+
+def test_impossible_quotes_void_the_deal_and_every_position_has_a_page(tmp_path):
+    """Live #78: a mirror whose sold option 'cost' more than its worst buyback at the barrier never existed.
+    The audit says so, the simulation totals leave it out, and the trade page opens any position read-only."""
+    opp = _mirror()
+    db, pid = _closed(tmp_path, opp, "early", 44000.0, ["early close: $44000.00 now vs plan $40000.00"], hours=2)
+    p = json.loads(storage.get_position(db, pid)["plan"])
+    assert audit.invalid(p) is None
+    p["mirror"]["bid"] = p["mirror"]["buyback"] * 10
+    storage.update_plan(db, pid, p)
+    r = storage.get_position(db, pid)
+    rep = audit.report(r, p, storage.get_marks(db, pid))
+    assert by(rep)["Угода недійсна — помилка даних"]["lvl"] == "risk" and rep["story"][0].startswith("⛔")
+    assert by(rep)["Перевага підтверджена двома сканами"]["lvl"] == "warn"     # the scan before: +$5 only
+    s = sim.summary(storage.sim_positions(db, 10))
+    assert s["invalid"] == 1 and s["closed"] == 0 and s["pnl"] == 0
+    d = trade.data(db, NOW + timedelta(hours=3))
+    (o,) = d["others"]
+    assert o["id"] == pid and o["source"] == "sim" and o["invalid"] and not d["positions"]
+    assert trade.checks(db, NOW + timedelta(hours=3))[f"p{pid}"]["audit"]["icon"] == "❌"
+    assert f"trade.html#/p/{pid}" in sim.page(db, NOW + timedelta(hours=3))
