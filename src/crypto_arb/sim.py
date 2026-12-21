@@ -288,7 +288,7 @@ def _mirror_rows(ms: list[dict]) -> str:
 
 # 21.12.2026: hedge first, full option cover, >= 2 % from the barrier, <= 2 per level, early-close slippage.
 # Positions opened before follow the old rules: their results are shown apart.
-RULES_SINCE = "2026-12-21T18:00:00+00:00"
+RULES_SINCE = "2026-12-21T16:17:00+00:00"   # the first scan with hedge first, 93 % cover, 2 % distance
 
 
 def _eras(rows) -> str:
