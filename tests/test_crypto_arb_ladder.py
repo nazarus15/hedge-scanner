@@ -63,3 +63,16 @@ def test_new_badge_only_after_a_previous_scan(tmp_path):
     run(NOW + timedelta(minutes=10), deal)
     html = render(db)
     assert "tag new" in html and "Драбина рівнів" in html and "<b>NO</b> ↑110,000 до" in html
+
+
+def test_ladder_skips_easier_window_opening_later():
+    """A opens 30 min after B (within easier()'s 1 h slack) and both are in the future: a touch in that
+    half hour pays B's YES, so our NO on B loses while A's YES is not yet live — not a guaranteed $1."""
+    cfg = Config(coins={"BTC": {}}, venues={}, filters=Filters(), execution="taker")
+    a = k(100000, 0.29, 0.30, start_days=1)
+    b = k(110000, 0.40, 0.41, start_days=1)
+    a = Contract(**{**a.__dict__, "window_start": a.window_start + timedelta(minutes=30)})
+    assert ladder.easier(a, b)
+    assert ladder.ladder([a, b], V(), cfg, NOW) == []
+    started = Contract(**{**a.__dict__, "window_start": NOW - timedelta(days=1)})
+    assert len(ladder.ladder([started, b], V(), cfg, NOW)) == 1

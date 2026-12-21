@@ -54,6 +54,8 @@ def pairs(contracts: list[Contract], min_edge: float = 0.0) -> list[tuple[Contra
 def ladder(contracts: list[Contract], venues, cfg: Config, now: datetime) -> list[Opportunity]:
     out = []
     for a, b in pairs(contracts):
+        if (a.window_start - max(b.window_start, now)).total_seconds() > 60.0:
+            continue    # A's window opens later: a touch before it pays B's YES (our NO loses) but not A's
         try:
             ab, bb = venues.book(a), venues.book(b)
         except Exception as e:  # noqa: BLE001
