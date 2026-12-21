@@ -240,7 +240,10 @@ def poll(db, tg, now: datetime) -> int:
         if me is None:
             storage.meta_set(db, "owner_chat", cid)
             me = cid
-        _send(tg, cid, handle(db, msg["text"], now) if cid == me else ("Це приватний бот.", None))
+        try:      # one failed answer must not stop the others (the offset is already stored)
+            _send(tg, cid, handle(db, msg["text"], now) if cid == me else ("Це приватний бот.", None))
+        except Exception as e:  # noqa: BLE001
+            print(f"::warning::bot answer: {e}")
         done += 1
     return done
 
