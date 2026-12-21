@@ -118,6 +118,7 @@ background:transparent;color:var(--fg);font-size:15px;cursor:pointer;padding:0}.
 .mob .vsw .vd,.desk .vsw .vm{display:none}
 html.mob main{max-width:560px;margin-left:auto;margin-right:auto}
 .mob .tbl{background:none;border:0;overflow:visible}
+.mob table.scen td:not(.num),.mob .scen td:not(.num){overflow-wrap:anywhere;white-space:normal}.mob .panel{overflow-x:auto}
 .mob .tbl table,.mob .tbl tbody,.mob .tbl tr,.mob .tbl td{display:block;width:auto}
 .mob .tbl tr:has(>th){display:none}
 .mob .tbl tr{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px;
