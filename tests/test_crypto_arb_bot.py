@@ -203,7 +203,7 @@ def test_trade_page_data_and_html(tmp_path):
     html = (tmp_path / "trade.html").read_text()
     assert "Рішення і виконання — вручну" in html and "actions.json" in html
     assert json.loads((tmp_path / "trade.json").read_text())["positions"][0]["id"] == 1
-    assert "</script><script>" in html and html.count("</script>") == 2  # the data cannot end the script
+    assert "</script><script>" in html and html.count("</script>") == 3  # data, page JS, view switch
 
 
 def test_load_actions(tmp_path):

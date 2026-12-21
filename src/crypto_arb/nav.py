@@ -53,11 +53,23 @@ def bar(active: str, n: dict | None = None, right: str = "") -> str:
         f"<span class=lb>{label}</span>"
         + (f"<b class=cnt>{n[k]}</b>" if n.get(k) else "") + "</a>"
         for k, href, label, key in TABS)
-    return (f"<nav class=topnav><div class=in><a class=brand href='./'><span class=logo>◆</span>"
+    return (f"<script>{EARLY}</script><nav class=topnav><div class=in><a class=brand href='./'><span class=logo>◆</span>"
             f"<span>Crypto arb</span></a><div class=tabsm role=tablist>{tabs}</div>"
-            f"<div class=right>{right}<a class=ext href='../' title='Турнірний сканер'>{icon('out')}"
+            f"<div class=right>{right}<button class=vsw onclick='vsw()' title='Мобільна / повна версія'>"
+            f"<span class=vm>📱</span><span class=vd>🖥</span></button>"
+            f"<a class=ext href='../' title='Турнірний сканер'>{icon('out')}"
             f"<span class=lb>Турніри</span></a></div></div></nav>"
             f"<nav class=botnav aria-label='Вкладки'>{tabs}</nav>")
+
+
+# The mobile version: chosen by the switch in the top bar (remembered), else by the screen width. On a phone
+# the full version is the desktop layout zoomed out (viewport 1100 px); on a computer the mobile one is a
+# narrow column. Mobile: tables become cards (each cell labelled with its column), wide blocks fit the screen.
+EARLY = ("(function(){var v=localStorage.getItem('view'),m=v?v==='m':innerWidth<=760;"
+         "document.documentElement.classList.add(m?'mob':'desk');"
+         "if(!m&&innerWidth<=760){var t=document.querySelector('meta[name=viewport]');"
+         "var k=Math.min(screen.width,innerWidth)/1100;"
+         "t&&t.setAttribute('content','width=1100,initial-scale='+k.toFixed(3)+',minimum-scale='+k.toFixed(3))}})();")
 
 
 def sections(items: list[tuple[str, str, int | None]]) -> str:
@@ -78,7 +90,7 @@ white-space:nowrap}.brand:hover{text-decoration:none}
 font-size:13px}
 .tabsm{display:flex;gap:4px;height:100%}
 .tabsm .t{position:relative;display:flex;align-items:center;gap:8px;padding:0 14px;color:var(--mute);font-weight:500;
-font-size:14px;border-radius:8px;margin:8px 0;transition:background .15s,color .15s}
+font-size:14px;border-radius:8px;margin:8px 0;transition:background .15s,color .15s;white-space:nowrap}
 .tabsm .t:hover{background:var(--panel2);color:var(--fg);text-decoration:none}
 .tabsm .t.on{color:var(--fg);background:var(--panel2)}
 .tabsm .t.on::after{content:"";position:absolute;left:12px;right:12px;bottom:-8px;height:2px;border-radius:2px;
@@ -101,6 +113,26 @@ white-space:nowrap}.secnav a span{color:var(--dim);font-weight:600;margin-left:2
 .secnav a.on{background:var(--accbg);border-color:transparent;color:var(--acc)}.secnav a.on span{color:var(--acc)}
 section[id],div[id^=sec-]{scroll-margin-top:112px}
 .ptitle{font-size:20px;margin:18px 0 6px;letter-spacing:-.01em}
+.vsw{display:grid;place-items:center;width:34px;height:30px;border-radius:8px;border:1px solid var(--line);
+background:transparent;color:var(--fg);font-size:15px;cursor:pointer;padding:0}.vsw:hover{background:var(--panel2)}
+.mob .vsw .vd,.desk .vsw .vm{display:none}
+html.mob main{max-width:560px;margin-left:auto;margin-right:auto}
+.mob .tbl{background:none;border:0;overflow:visible}
+.mob .tbl table,.mob .tbl tbody,.mob .tbl tr,.mob .tbl td{display:block;width:auto}
+.mob .tbl tr:has(>th){display:none}
+.mob .tbl tr{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px;
+display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
+.mob .tbl tr>td{padding:0;border:0;text-align:left;white-space:normal;min-width:0;overflow-wrap:anywhere}
+.mob .tbl tr>td:first-child{grid-column:1/-1;font-size:15px}
+.mob .tbl tr>td[colspan]{grid-column:1/-1}
+.mob .tbl td[data-l]::before{content:attr(data-l);display:block;font-size:10.5px;text-transform:uppercase;
+letter-spacing:.05em;color:var(--mute);font-weight:500}
+.mob .tbl td:empty,.mob .tbl td.tg{display:none}
+.mob .tbl tr.det{display:block;margin-top:-6px}.mob .tbl tr.det[hidden]{display:none}
+.mob .tbl tr.det>td{display:block}
+.mob .kpis{grid-template-columns:1fr 1fr}
+.mob main img,.mob main svg,.mob main pre{max-width:100%}
+.mob .au-grid{grid-template-columns:1fr 1fr}
 @media (max-width:760px){
 .topnav .in{padding:0 12px;height:50px}.secnav{top:50px}.secnav .in{padding:8px 10px}
 .tabsm{display:none}
@@ -117,6 +149,14 @@ body{padding-bottom:76px}
 """
 
 JS = """
+function vsw(){const m=document.documentElement.classList.contains('mob');localStorage.setItem('view',m?'d':'m');
+location.reload()}
+function mobLabels(root){(root||document).querySelectorAll('.tbl table').forEach(t=>{const h=t.querySelector('tr');
+if(!h||!h.querySelector('th'))return;const names=[...h.children].map(x=>x.textContent.trim());
+t.querySelectorAll('tr').forEach(r=>{if(r===h||r.classList.contains('det'))return;let i=0;
+[...r.children].forEach(c=>{const n=names[i]||'';if(n&&i>0&&!c.dataset.l)c.dataset.l=n;i+=+(c.getAttribute('colspan')||1)})})})}
+addEventListener('DOMContentLoaded',()=>{mobLabels();new MutationObserver(()=>mobLabels()).observe(document.body,
+{childList:true,subtree:true})});
 (function(){const keys={'1':'./','2':'trade.html','3':'sim.html'};
 addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test((e.target||{}).tagName||''))return;
 const h=keys[e.key];if(h){location.href=h}});
