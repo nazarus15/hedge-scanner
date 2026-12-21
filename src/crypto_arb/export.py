@@ -484,8 +484,17 @@ def _hedge_rows(opps: list[dict]) -> str:
                    "H*"], rows, "Зараз немає хеджів, що проходять фільтри.")
 
 
+def _rung(x: dict, y: dict) -> str:
+    """A ladder leg: level and deadline, and the window's start where the other leg has the same level and
+    deadline (21.12: '↓35,000 до 01.01' twice - the year's market vs December's)."""
+    start = (f"з {datetime.fromisoformat(x['window_start']):%d.%m.%Y} "
+             if (x["level"], x["window_end"]) == (y["level"], y["window_end"]) and x.get("window_start") else "")
+    return f"{_arrow(x)}{x['level']:,.6g} {start}до {_date(x['window_end'])}"
+
+
 def _pair_leg(o: dict, side: str, x: dict, px: float, k: str, ladder: bool) -> str:  # noqa: PLR0917
-    what = f" {_arrow(x)}{x['level']:,.6g} до {_date(x['window_end'])}" if ladder else ""
+    y = o["other_contract"] if x is o["contract"] else o["contract"]
+    what = f" {_rung(x, y)}" if ladder else ""
     return (f"Купити <b>{side}</b>{what} на <a href='{escape(safe_url(x['url']) or '#', quote=True)}' target=_blank>{_v(x['venue'])}</a>: "
             f"{o['n_contracts']:,.0f} × {px:.3f} {_tag_how(o, k)}")
 
@@ -500,8 +509,8 @@ def _pair_rows(opps: list[dict], ladder: bool = False) -> str:
                  _pair_leg(o, "NO", oc, o["cost_option"] / n, "opt", ladder)]
         risky = not ladder and c["venue"] != "polymarket"
         badge = " <span class='tag risk'>ризиковий напрям</span>" if risky else ""
-        yes = f"{_arrow(c)}{c['level']:,.6g} до {_date(c['window_end'])}" if ladder else _v(c["venue"])
-        no = f"{_arrow(oc)}{oc['level']:,.6g} до {_date(oc['window_end'])}" if ladder else _v(oc["venue"])
+        yes = _rung(c, oc) if ladder else _v(c["venue"])
+        no = _rung(oc, c) if ladder else _v(oc["venue"])
         cells = (_deal(o, badge)
                  + f"<td class=l>{yes}<div class=sub>{o['cost_bet'] / n:.3f} · {_how(o, 'bet')}</div></td>"
                  + f"<td class=l>{no}<div class=sub>{o['cost_option'] / n:.3f} · {_how(o, 'opt')}</div></td>"

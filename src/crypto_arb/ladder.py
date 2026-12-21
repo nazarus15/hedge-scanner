@@ -31,6 +31,14 @@ def easier(a: Contract, b: Contract) -> bool:
             and (b.window_end - a.window_end).total_seconds() <= 0)
 
 
+def rung(x: Contract, y: Contract) -> str:
+    """'↓35,000 до 01.01', with the window's start where y has the same level and deadline (then only the
+    starts differ: the year's market vs December's)."""
+    arrow = "↑" if x.kind == TOUCH_UP else "↓"
+    start = f"з {x.window_start:%d.%m.%Y} " if (x.level, x.window_end) == (y.level, y.window_end) else ""
+    return f"{arrow}{x.level:,.6g} {start}до {x.window_end:%d.%m}"
+
+
 def pairs(contracts: list[Contract], min_edge: float = 0.0) -> list[tuple[Contract, Contract]]:
     """(A, B) with A easier than B and YES_ask(A) < YES_bid(B) - min_edge at the quotes."""
     out = []
@@ -58,9 +66,8 @@ def ladder(contracts: list[Contract], venues, cfg: Config, now: datetime) -> lis
         if not opp:
             continue
         opp.strategy = STRATEGY
-        arrow = "↑" if a.kind == TOUCH_UP else "↓"
-        opp.notes[0] = (f"торкання {arrow}{b.level:,.6g} до {b.window_end:%d.%m} неможливе без торкання "
-                        f"{arrow}{a.level:,.6g} до {a.window_end:%d.%m}: YES + NO платять щонайменше $1")
+        opp.notes[0] = (f"торкання {rung(b, a)} неможливе без торкання {rung(a, b)}: "
+                        "YES + NO платять щонайменше $1")
         out.append(opp)
     # one pair per B market (the cheapest A)
     best: dict[str, Opportunity] = {}
