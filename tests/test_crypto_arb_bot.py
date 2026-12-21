@@ -277,10 +277,13 @@ def test_report_twice_a_day(tmp_path, monkeypatch):
     bot.notify(db, tg, [], NOW)
     t = tg.sent[0]["text"]
     assert "звіт" in t and "Мої угоди" in t and "Відкрито <b>1</b>" in t and "#/p/1" in t
+    assert "Рішення і виконання — вручну" in t                         # CLAUDE.md: in every notification
     bot.notify(db, tg, [], NOW + timedelta(hours=1))
     assert len(tg.sent) == 1
     bot.notify(db, tg, [], NOW + timedelta(hours=12))                 # past 21:00 Kyiv: the evening one
     assert len(tg.sent) == 2 and "Вечірній" in tg.sent[1]["text"]
+    bot.notify(db, tg, [(None, "📄 #1 BTC: ТОРКНУЛОСЬ")], NOW + timedelta(hours=13))
+    assert "вручну" in tg.sent[2]["text"]
 
 
 def test_page_numbers_nan_and_bad_prices_refused(tmp_path):

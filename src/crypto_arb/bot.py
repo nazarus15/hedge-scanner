@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from html import escape
 
 from . import audit, storage, tracking
-from .alerts import PAGE
+from .alerts import MANUAL, PAGE
 from .channel import KYIV, split_message
 
 TRADE = f"{PAGE}trade.html"
@@ -183,7 +183,7 @@ def report_text(db, now: datetime) -> str:
     body = "\n\n".join("\n".join(b) for b in blocks if b) or "Угод ще немає."
     head = f"{'🌙 Вечірній' if evening else '🌅 Ранковий'} звіт · {k:%d.%m %H:%M}"
     links = f'<a href="{PAGE}sim.html">Симуляція</a> · <a href="{TRADE}">Мої угоди</a>'
-    text = f"<b>{head}</b>\n\n{body}\n\n{links}"
+    text = f"<b>{head}</b>\n\n{body}\n\n{links}\n<i>{MANUAL}</i>"
     return text           # a long report is sent in parts (_send), not cut: the cut dropped its end and links
 
 
@@ -258,7 +258,8 @@ def notify(db, tg, events: list[tuple[str | None, str]], now: datetime) -> None:
     for chat, e in events:
         m = re.search(r"#(\d+)", e)
         try:      # one refused message must not take the others (or the report) with it
-            _send(tg, chat or me, (escape(e), button(int(m.group(1))) if m else None))
+            # CLAUDE.md: every notification carries the manual-execution line
+            _send(tg, chat or me, (f"{escape(e)}\n<i>{MANUAL}</i>", button(int(m.group(1))) if m else None))
         except Exception as ex:  # noqa: BLE001
             print(f"::warning::bot event: {ex}")
     slot = report_slot(now)
