@@ -21,6 +21,7 @@ TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is tre
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
 MIN_PAPER_DISTANCE = 0.02   # the scanner's own positions open only >= 2 % from the barrier
 MAX_SAME_LEVEL = 2          # ... and at most 2 at once on one coin / direction / level / deadline day
+EXIT_SLIPPAGE = 0.01        # early close: 1 % of the legs' value lost walking down the bids
 OVERDUE_HOURS = 24.0        # no settlement this long after the deadline: tell the owner once
 PENDING_HOURS = 24.0        # maker: nothing filled by then -> cancel; option only -> bet at market or sell it
 
@@ -382,7 +383,10 @@ class PaperExecutor:
         cur = storage.get_position(self.db, row["id"])
         if cur["status"] != "open" or cur["mtm"] is None:
             return None
+        # selling the whole size moves through the bids: the best bid x size overstates it (25 of 25 early
+        # closes beat the plan by 2x). EXIT_SLIPPAGE of the legs' value is taken off as well.
         exit_fees = sum(lg.get("est_fee_usd") or 0.0 for lg in p["legs"])
+        exit_fees += EXIT_SLIPPAGE * max(cur["mtm"] + p["capital"], 0.0)
         now_val = cur["mtm"] - exit_fees
         plan = p.get("min_profit", min(p["profit_not_touched"], p["profit_touched"]))
         if now_val <= 0 or now_val <= plan + self.early_gain:

@@ -130,7 +130,8 @@ def test_early_close_when_closing_now_beats_the_plan(tmp_path):
     ex.monitor(_res([rich], [cheap], 69000.0), FakeVenues([], [], {}, {}), NOW + timedelta(hours=2, minutes=5))
     r = storage.get_position(db, pid)
     fees = sum(lg["est_fee_usd"] for lg in p["legs"])
-    assert r["status"] == "early" and r["pnl"] == pytest.approx(r["mtm"] - fees) and r["pnl"] > opp.min_profit
+    slip = 0.01 * (r["mtm"] + p["capital"])                              # EXIT_SLIPPAGE of the legs' value
+    assert r["status"] == "early" and r["pnl"] == pytest.approx(r["mtm"] - fees - slip) and r["pnl"] > opp.min_profit
     assert "достроково" in ex.sim[0]
     s = sim.summary(storage.sim_positions(db, 10))
     assert s["early"] == 1 and s["closed"] == 1
