@@ -894,7 +894,7 @@ def test_hedge_first_option_at_market_bet_waits_safely(tmp_path):
 
     ev = paper.monitor(Touch, FakeVenues([], [], {}, {}), NOW + timedelta(hours=6))
     row = storage.all_positions(db)[0]
-    assert row["status"] == "touched" and row["pnl"] > 0 and "опціон" in ev[0]
+    assert row["status"] == "unfilled" and row["pnl"] > 0 and "опціон" in ev[0]
 
 
 def test_hedge_first_unfilled_bet_sells_the_option_after_a_day(tmp_path):
@@ -910,7 +910,7 @@ def test_hedge_first_unfilled_bet_sells_the_option_after_a_day(tmp_path):
     paper.monitor(Gone, FakeVenues([], [], {}, {}), NOW + timedelta(hours=25))
     row = storage.all_positions(db)[0]
     leg = json.loads(row["plan"])["legs"][1]
-    assert row["status"] == "cancelled"
+    assert row["status"] == "unfilled"
     assert -(leg["est_cost_usd"] + leg["est_fee_usd"]) < row["pnl"] < 0   # the spread, not the bet
 
 
@@ -965,3 +965,26 @@ def test_scanner_positions_keep_away_from_the_barrier_and_spread_out(tmp_path):
     assert ids[0] and ids[1] and ids[2] is None
     deals = [other(k) for k in (63000, 64000, 65000)]
     assert len(sim.open_all(db, deals, NOW, max_days=400)) == 2
+
+
+def test_unfilled_position_renders_everywhere(tmp_path):
+    """A hedge-first position whose bet never filled: counted in the results, no venue check expected."""
+    from crypto_arb import audit, bot, trade, verify  # noqa: PLC0415
+
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    db = storage.connect(tmp_path / "a.db")
+    pid = sim.open_all(db, [opp], NOW, max_days=400)[0]
+
+    class Gone:
+        contracts, options, spots = [contract(yes_bid=0.04, yes_ask=0.05)], [o], {"BTC": 60000.0}
+
+    PaperExecutor(db).monitor(Gone, FakeVenues([], [], {}, {}), NOW + timedelta(hours=25))
+    row = storage.get_position(db, pid)
+    assert row["status"] == "unfilled"
+    assert sim.summary(storage.sim_positions(db, 10))["closed"] == 1
+    assert not verify.due(row, NOW + timedelta(days=2))
+    assert "ставка не виконалась" in sim.page(db, NOW + timedelta(days=2))
+    audit.report(row, json.loads(row["plan"]), [], None)
+    trade.data(db, NOW + timedelta(days=2))
+    bot.report_text(db, NOW + timedelta(days=2))

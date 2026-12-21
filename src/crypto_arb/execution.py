@@ -204,7 +204,10 @@ class PaperExecutor:
                                         event="touched with one leg filled", now=now)
                 return f"⚠️ paper {title}: торкнулось, коли виконалась лише одна нога — P&L ${loss:+.2f}"
             if filled["opt"] and not filled["bet"] and not cross:     # hedge first: only the option is held
-                return self._sell_option(row, p, options, c is not None, now)
+                # gone from the scan: a one-touch market usually leaves when touched - ask the venue
+                touched = c is not None or \
+                    self._state(p["contract"], contracts, venues).get("yes_won") is True
+                return self._sell_option(row, p, options, touched, now)
             storage.update_position(self.db, pid, status="cancelled", pnl=0.0,
                                     event="cancelled: market moved before the limits filled", now=now)
             return None
@@ -291,11 +294,13 @@ class PaperExecutor:
         cost = leg["est_cost_usd"] + leg["est_fee_usd"]
         fee = option_fee(px, lvl, q, opt["fee_rate"], opt["fee_cap"]) if px else 0.0
         pnl = q * px - fee - cost
-        status = "touched" if touched else "cancelled"
+        # its own status: the bet was never held, so there is no venue settlement to check (verify.DONE)
+        status = "unfilled"
         storage.update_position(self.db, row["id"], status=status, pnl=pnl, now=now,
                                 event=f"bet never filled: option sold back at {px:.4g}")
-        return (f"📄 paper #{row['id']} {p['coin']} {p['contract']['title']}: ставка не виконалась — опціон "
-                f"продано назад, P&L ${pnl:+.2f}")
+        how = "торкнулось до виконання ставки" if touched else "ставка не виконалась"
+        return (f"📄 paper #{row['id']} {p['coin']} {p['contract']['title']}: {how} — опціон "
+                f"продано, P&L ${pnl:+.2f}")
 
     def _state(self, cp: dict, contracts: dict, venues) -> dict:
         c = contracts.get(cp["key"])

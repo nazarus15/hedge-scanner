@@ -111,7 +111,7 @@ def stats_text(db, pid: int, now: datetime) -> str | None:
 
 
 REPORT_HOURS = (9, 21)     # Kyiv: the morning and the evening report
-DONE = ("touched", "not_touched", "closed", "early", "closed_manual")
+DONE = ("touched", "not_touched", "closed", "early", "closed_manual", "unfilled")
 
 
 def report_slot(now: datetime) -> str:

@@ -16,7 +16,7 @@ from . import audit, nav, rules, storage
 from .execution import MAX_SAME_LEVEL, plan_of, too_close
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
-          "closed": "розраховано", "cancelled": "скасовано",
+          "closed": "розраховано", "cancelled": "скасовано", "unfilled": "ставка не виконалась",
           "early": "закрито достроково", "invalid": "⛔ недійсна (помилка даних)"}
 NAMES = {"reverse_hedge": "Зворотний хедж", "cross_venue": "Між майданчиками", "ladder": "Драбина",
          "digital_spread": "Ставка проти спреду", "mirror_hedge": "Дзеркальний хедж ⚠️",
@@ -66,7 +66,7 @@ def summary(rows) -> dict:
     plans = {r["id"]: json.loads(r["plan"]) for r in rows}
     bad = [r for r in rows if audit.invalid(plans[r["id"]])]          # deals that never existed: no totals
     rows = [r for r in rows if not audit.invalid(plans[r["id"]])]
-    done = [r for r in rows if r["status"] in ("touched", "not_touched", "closed", "early")]
+    done = [r for r in rows if r["status"] in ("touched", "not_touched", "closed", "early", "unfilled")]
     ver = [json.loads(r["verify"]) for r in done if r["verify"]]
     by: dict[str, dict] = {}
     for r in done:
@@ -130,7 +130,7 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
     val = value(r)
     checks = rules.check(p, None, spots.get(p["coin"]) if r["status"] in ("open", "pending") else None, now)
     sm = rules.summary(checks)
-    ver = escape(v["verdict"]) if v else ("—" if r["status"] in ("open", "pending", "cancelled") else "⏳")
+    ver = escape(v["verdict"]) if v else ("—" if r["status"] in ("open", "pending", "cancelled", "unfilled") else "⏳")
     events = "".join(f"<li>{_ts(e['ts'])} {escape(e['event'])}</li>" for e in json.loads(r["events"] or "[]"))
     second = ((p.get("option") or {}).get("instrument") or (p.get("other") or {}).get("title", "")
               or (p.get("perp") or {}).get("inst", ""))
@@ -142,7 +142,7 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
               f"<p class=muted>Капітал ${p['capital']:,.2f} · не торкн. {_usd(p['profit_not_touched'])} · "
               f"торкн. {_usd(p['profit_touched'])} · гарантовано {_usd(p.get('min_profit'))}</p>"
               + (audit.html(rep) if rep else "")
-              + (_verify_html(v) if r["status"] not in ("open", "pending", "cancelled") else "")
+              + (_verify_html(v) if r["status"] not in ("open", "pending", "cancelled", "unfilled") else "")
               + f"<h4>Умови угоди {sm['icon']} <small class=muted>{sm['risk']} ризиків, {sm['warn']} застережень"
               f"</small></h4>{rules.html(checks)}"
               + (f"<h4>Історія</h4><ul>{events}</ul>" if events else ""))
@@ -168,7 +168,7 @@ ALLOC = 0.15     # equity curve: each closed deal gets 15 % of the bank (Crypovo
 
 def equity(rows, plans: dict, alloc: float = ALLOC, start: float = 1000.0) -> list[tuple[str, float]]:
     """Bank after each closed deal in closing order: bank *= 1 + alloc x (pnl / capital). Invalid deals skipped."""
-    done = sorted((r for r in rows if r["status"] in ("touched", "not_touched", "closed", "early")
+    done = sorted((r for r in rows if r["status"] in ("touched", "not_touched", "closed", "early", "unfilled")
                    and r["closed"] and not audit.invalid(plans[r["id"]]) and plans[r["id"]]["capital"] > 0),
                   key=lambda r: r["closed"])
     bank, out = start, []
@@ -199,7 +199,7 @@ def by_coin(rows, plans: dict) -> dict:
     out: dict[str, dict] = {}
     for r in rows:
         p = plans[r["id"]]
-        if r["status"] not in ("touched", "not_touched", "closed", "early") or audit.invalid(p):
+        if r["status"] not in ("touched", "not_touched", "closed", "early", "unfilled") or audit.invalid(p):
             continue
         x = out.setdefault(p["coin"], {"n": 0, "pnl": 0.0, "wins": 0, "cap": 0.0})
         x["n"] += 1
