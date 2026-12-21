@@ -8,6 +8,7 @@ ones (apply). Every action has the page's own id, so it is applied once. Trackin
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 
 from . import storage, tracking
@@ -154,13 +155,28 @@ def note(db, ref, text: str, now: datetime) -> str:
 
 
 def _f(x) -> float | None:
-    return None if x in (None, "") else float(x)
+    """A number from the page. NaN/inf are refused: one would spread through the plan, and the trade page's
+    JSON.parse fails on the NaN that Python writes for it."""
+    if x in (None, ""):
+        return None
+    v = float(x)
+    if not math.isfinite(v):
+        raise Refused(f"не число: {x}")
+    return v
+
+
+def _px(bet: float | None, opt: float | None) -> None:
+    if bet is not None and not 0 < bet < 1:
+        raise Refused("ціна ставки має бути між 0 і 1")
+    if opt is not None and opt <= 0:
+        raise Refused("ціна другої ноги має бути більшою за нуль")
 
 
 def apply_one(db, a: dict, now: datetime) -> tuple[str, str]:
     """Apply one page action. Returns (position ref, result text); raises Refused."""
     kind, ref = a.get("kind"), a.get("cid") or a.get("pid")
     if kind == "enter":
+        _px(_f(a.get("bet")), _f(a.get("opt")))
         pid, text = enter(
             db, a["anchor"], now, _f(a.get("amount")), _f(a.get("bet")), _f(a.get("opt")), cid=a.get("cid")
         )
@@ -168,11 +184,12 @@ def apply_one(db, a: dict, now: datetime) -> tuple[str, str]:
     if not ref:
         raise Refused("дія без позиції")
     if kind == "amount":
-        return ref, amount(db, ref, float(a["amount"]), now)
+        return ref, amount(db, ref, _f(a["amount"]), now)
     if kind == "prices":
+        _px(_f(a.get("bet")), _f(a.get("opt")))
         return ref, prices(db, ref, _f(a.get("bet")), _f(a.get("opt")), now)
     if kind == "reduce":
-        return ref, reduce(db, ref, float(a["pct"]), now, _f(a.get("pnl")))
+        return ref, reduce(db, ref, _f(a["pct"]), now, _f(a.get("pnl")))
     if kind == "close":
         return ref, close(db, ref, now, _f(a.get("pnl")))
     if kind == "note":

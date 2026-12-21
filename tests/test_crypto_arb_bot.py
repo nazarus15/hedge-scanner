@@ -281,3 +281,17 @@ def test_report_twice_a_day(tmp_path, monkeypatch):
     assert len(tg.sent) == 1
     bot.notify(db, tg, [], NOW + timedelta(hours=12))                 # past 21:00 Kyiv: the evening one
     assert len(tg.sent) == 2 and "Вечірній" in tg.sent[1]["text"]
+
+
+def test_page_numbers_nan_and_bad_prices_refused(tmp_path):
+    """NaN/inf from the page would spread through the plan and break the page's JSON.parse; a bet price
+    outside (0, 1) or a non-positive option price is no real fill."""
+    db = _db(tmp_path)
+    out = manage.apply(db, [_act(1, "enter", anchor="d-0123abcd", amount="nan", cid="c1"),
+                            _act(2, "enter", anchor="d-0123abcd", bet=1.5, cid="c2"),
+                            _act(3, "enter", anchor="d-0123abcd", opt=0, cid="c3"),
+                            _act(4, "enter", anchor="d-0123abcd", cid="c4"),
+                            _act(5, "amount", cid="c4", amount="inf"),
+                            _act(6, "prices", cid="c4", bet=-0.1)], NOW)
+    assert [ok for _, ok, _ in out] == [False, False, False, True, False, False]
+    assert storage.by_cid(db, "c1") is None and storage.by_cid(db, "c2") is None
