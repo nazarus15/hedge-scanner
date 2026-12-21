@@ -151,7 +151,8 @@ def stats(row, marks: list, now: datetime) -> dict:
         legs[1]["sign"] = 1.0 if f.get("side") == "long" else -1.0
     for lg in legs:
         sign = lg.pop("sign", 1.0)
-        lg["change"] = (lg["now"] - lg["entry"]) * lg["qty"] * sign if lg["now"] is not None else None
+        ok = lg["now"] is not None and lg["entry"] is not None and lg["qty"] is not None
+        lg["change"] = (lg["now"] - lg["entry"]) * lg["qty"] * sign if ok else None
     return {
         "plan": p,
         "id": row["id"],
