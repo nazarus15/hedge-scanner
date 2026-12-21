@@ -577,6 +577,29 @@ def test_paper_maker_one_leg_then_market_at_once(tmp_path):
     assert plan["capital"] == pytest.approx(plan0["capital"] + extra)
 
 
+def test_paper_one_leg_pair_too_dear_sells_back(tmp_path):
+    """The pair at market would lock in a loss (#8, #12, #157, #173, #183 went from +$10..+$18 plans to
+    -$11..-$43): the filled bet is sold back at its bid instead, the smaller loss, status 'unfilled'."""
+    db = storage.connect(tmp_path / "a.db")
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, FL, NOW, "maker")
+    paper = PaperExecutor(db, capital=1000)
+    paper.open(opp, NOW)
+    plan0 = json.loads(storage.open_positions(db)[0]["plan"])
+
+    class R:   # NO limit filled (NO bid .85), the option now 3000: buying it would lose far more
+        contracts, options, spots = [contract(yes_bid=0.14, yes_ask=0.15)], [option(ask=3000, bid=2900)], \
+            {"BTC": 60000.0}
+
+    ev = paper.monitor(R, FakeVenues([], [], {}, {}), NOW + timedelta(minutes=5))
+    row = storage.all_positions(db)[0]
+    bet = plan0["legs"][0]
+    locked = min(plan0["profit_not_touched"], plan0["profit_touched"]) - (3000.0 - 850.0) * plan0["q"]
+    assert row["status"] == "unfilled" and "продано" in ev[0]
+    assert row["pnl"] > locked
+    assert row["pnl"] <= plan0["n"] * 0.85 - bet["est_cost_usd"] - bet["est_fee_usd"] + 1e-9
+
+
 def test_page_maker_shows_our_limit_in_bids(tmp_path):
     db = storage.connect(tmp_path / "a.db")
     c, o = contract(), option()

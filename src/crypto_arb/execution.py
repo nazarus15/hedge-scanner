@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from . import audit, storage
-from .fees import option_fee
+from .fees import bet_fee, option_fee
 from .models import TOUCH_DOWN, Opportunity
 from .pricing import bs_price
 
@@ -263,6 +263,17 @@ class PaperExecutor:
             return None
         qty = (p["q"] if not cross else p["n"]) if leg == "opt" else p["n"]
         extra = max(ask - lim[leg], 0.0) * qty
+        locked = min(p["profit_not_touched"], p["profit_touched"]) - extra
+        if locked < 0:
+            # the pair at market would lock in a loss (#8, #12, #157, #173, #183: plans of +$10..+$18 turned
+            # into -$11..-$43): sell the filled prediction leg back at its bid if that loses less
+            back = self._sell_back(p, "opt" if leg == "bet" else "bet", c, contracts)
+            if back is not None and back[0] > locked:
+                pnl, px = back
+                storage.update_position(self.db, pid, status="unfilled", pnl=pnl, now=now,
+                                        event=f"pair too dear at {ask:.4g}: filled leg sold back at {px:.4g}")
+                return (f"📄 paper {title}: друга нога подорожчала ({ask:.4g}) — виконану ногу продано, "
+                        f"P&L ${pnl:+.2f} замість ${locked:+.2f}")
         p["capital"] += extra
         p["profit_not_touched"] -= extra
         p["profit_touched"] -= extra
@@ -292,6 +303,25 @@ class PaperExecutor:
         p["status_checked"] = storage.iso(now)
         storage.update_plan(self.db, row["id"], p)
         return True, None
+
+    def _sell_back(self, p: dict, held: str, c, contracts: dict) -> tuple[float, float] | None:
+        """P&L and price of selling a filled prediction leg back at its bid (an option is sold by
+        _sell_option). held: 'bet' (YES on a cross deal, NO on a reverse hedge) or 'opt' (cross: the other
+        market's NO). None where the leg is an option or there is no bid."""
+        cross = "other" in p
+        if held == "opt" and not cross:
+            return None
+        mk = c if held == "bet" else contracts.get(p["other"]["key"])
+        if mk is None:
+            return None
+        bid = (mk.yes_bid if cross else mk.no_bid) if held == "bet" else mk.no_bid
+        if not bid:
+            return None
+        n = p["n"]
+        leg = p["legs"][0 if held == "bet" else 1]
+        fee = bet_fee(mk.venue, n, bid, mk.fee_rate, mk.fee_exponent)
+        pnl = n * bid - fee - leg["est_cost_usd"] - leg["est_fee_usd"]
+        return pnl, bid
 
     def _sell_option(self, row, p: dict, options: dict, touched: bool, now: datetime) -> str:
         """Hedge first, the bet never filled: sell the option back at its bid (at a touch, at least its

@@ -17,7 +17,7 @@ from .execution import MAX_SAME_LEVEL, plan_of, too_close
 from .models import safe_url
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
-          "closed": "розраховано", "cancelled": "скасовано", "unfilled": "ставка не виконалась",
+          "closed": "розраховано", "cancelled": "скасовано", "unfilled": "не склалась",
           "early": "закрито достроково", "invalid": "⛔ недійсна (помилка даних)"}
 NAMES = {"reverse_hedge": "Зворотний хедж", "cross_venue": "Між майданчиками", "ladder": "Драбина",
          "digital_spread": "Ставка проти спреду", "mirror_hedge": "Дзеркальний хедж ⚠️",

@@ -13,7 +13,7 @@ from .models import TOUCH_DOWN
 
 STATUS = {"touched": "торкнулось", "not_touched": "не торкнулось", "closed": "розраховано",
           "closed_manual": "закрито вручну", "early": "закрито достроково", "cancelled": "скасовано",
-          "unfilled": "ставка не виконалась (опціон продано)", "invalid": "недійсна (помилка даних)"}
+          "unfilled": "угода не склалась (виконану ногу продано)", "invalid": "недійсна (помилка даних)"}
 ICON = {"ok": "✅", "info": "ℹ️", "warn": "⚠️", "risk": "❌"}
 LEVELS = ("risk", "warn", "info", "ok")
 RE_SOLD = re.compile(r"touched: option sold at ([\d.]+)")
