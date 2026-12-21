@@ -42,7 +42,7 @@ class Http:
             self.calls += 1
             try:
                 if self.via_relay(host):
-                    full = url + ("?" + urlencode(params) if params else "")
+                    full = url + (("&" if "?" in url else "?") + urlencode(params) if params else "")
                     r = self.client.get(self.relay, params={"u": full},
                                         headers={"x-relay-token": self.relay_token or ""})
                 else:
@@ -55,6 +55,8 @@ class Http:
             if r.status_code in (401, 403, 451):
                 via = " via relay" if self.via_relay(host) else ""
                 raise VenueUnavailable(f"{host}{via}: HTTP {r.status_code} (geo-blocked?)")
+            if r.status_code == 400 and self.via_relay(host):     # the relay refused the path (not allowed)
+                raise VenueUnavailable(f"{host} via relay: HTTP 400 {r.text[:60]}")
             if r.status_code == 429 or r.status_code >= 500:
                 if attempt == self.retries:
                     raise VenueUnavailable(f"{host}: HTTP {r.status_code}")

@@ -114,7 +114,7 @@ def test_relay_carries_only_bybit_and_binance():
     URL goes in ?u=, the shared token in a header; every other venue is called directly."""
     import httpx  # noqa: PLC0415
 
-    from crypto_arb.http import Http  # noqa: PLC0415
+    from crypto_arb.http import Http, VenueUnavailable  # noqa: PLC0415
 
     seen = []
 
@@ -129,6 +129,12 @@ def test_relay_carries_only_bybit_and_binance():
     want = "https://api.bybit.com/v5/market/tickers?category=option&baseCoin=BTC"
     assert seen[0] == ("relay.example", {"u": want}, "t")
     assert seen[1][0] == "www.deribit.com" and seen[1][2] is None
+    h.get("https://eapi.binance.com/eapi/v1/depth?symbol=X", {"limit": 5})     # a query already in the URL
+    assert seen[2][1] == {"u": "https://eapi.binance.com/eapi/v1/depth?symbol=X&limit=5"}
+    refused = httpx.MockTransport(lambda req: httpx.Response(400, text="not allowed"))
+    h.client = httpx.Client(transport=refused)
+    with pytest.raises(VenueUnavailable, match="via relay: HTTP 400"):
+        h.get("https://api.bybit.com/v5/market/x")
 
 
 def test_live_bybit_first_then_the_pc_feed():

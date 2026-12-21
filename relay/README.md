@@ -23,7 +23,7 @@
 
 ## Перевірка
 ```bash
-curl -s -H "x-relay-token: $RELAY_TOKEN" "https://<домен>/api/get?u=https://api.bybit.com/v5/market/time"
+curl -s --compressed -H "x-relay-token: $RELAY_TOKEN" "https://<домен>/api/get?u=https://api.bybit.com/v5/market/time"
 ```
 `401` — токен не той; `403`/`451` — біржа відмовила регіону: змініть Function Region (напр. `arn1` Стокгольм, `dub1` Дублін).
 
