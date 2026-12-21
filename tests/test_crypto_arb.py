@@ -417,7 +417,8 @@ def test_paper_not_touched_pays_n(tmp_path):
     paper.monitor(R, v, NOW + timedelta(days=40))
     row = storage.all_positions(db)[0]
     assert row["status"] == "not_touched"
-    assert row["pnl"] == pytest.approx(plan["n"] - 1000)
+    # the put (K 65,000) expired before the deadline in the money at spot 61,000: settled to intrinsic
+    assert row["pnl"] == pytest.approx(plan["n"] + plan["q"] * 4000 - 1000)
 
 
 def test_plan_of_scales_legs():

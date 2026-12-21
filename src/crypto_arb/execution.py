@@ -345,9 +345,16 @@ class PaperExecutor:
         oq = options.get(opt["key"])
         bid = oq.bid if oq and oq.bid else 0.0
         expired = datetime.fromisoformat(opt["expiry"]) <= now
+        # an option that expires before the bet settles to its intrinsic value: cash kept by the position
+        # (21.12: #119 was booked +$39.52 with the expired call at 0; it had settled in the money, +$524.91)
+        if expired and p.get("opt_settled") is None and spot:
+            k = opt["strike"]
+            p["opt_settled"] = q * (max(k - spot, 0.0) if opt["opt_type"] == "put" else max(spot - k, 0.0))
+            storage.update_plan(self.db, pid, p)
+        settled = (p.get("opt_settled") or 0.0) if expired else 0.0
         touched = st["yes_won"] is True or (not st["closed"] and (st["yes_bid"] or 0) >= TOUCHED_YES_BID)
         if touched:
-            value = q * bid
+            value = settled if expired else q * bid
             if not bid and not expired:   # no quote: intrinsic at the current spot (the barrier if none)
                 k, at = opt["strike"], spot or p["contract"]["level"]
                 value = q * max(k - at, 0.0) if opt["opt_type"] == "put" else q * max(at - k, 0.0)
@@ -361,12 +368,12 @@ class PaperExecutor:
             return (f"📄 paper {title}: ТОРКНУЛОСЬ — опціон продано, P&L ${pnl:+.2f} "
                     f"(план B ${p['profit_touched']:+.2f})")
         if st["closed"] and st["yes_won"] is False:
-            pnl = n + (q * bid if not expired else 0.0) - cap
+            pnl = n + (q * bid if not expired else settled) - cap
             storage.update_position(self.db, pid, status="not_touched", pnl=pnl, event="resolved NO", now=now)
             return f"📄 paper {title}: не торкнулось, NO = $1, P&L ${pnl:+.2f}"
 
         no_bid = 1.0 - st["yes_ask"] if st.get("yes_ask") else 1.0 - (st.get("yes_bid") or 0.0) - 0.01
-        mtm = n * no_bid + q * bid - cap
+        mtm = n * no_bid + (settled if expired else q * bid) - cap
         self._px = {"bet": no_bid, "opt": bid}
         storage.update_position(self.db, pid, mtm=mtm, now=now)
         lvl = p["contract"]["level"]
