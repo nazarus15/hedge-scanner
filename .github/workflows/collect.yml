@@ -55,18 +55,40 @@ jobs:
         run: pip install -e .
 
       - name: Restore database (branch `data`)
+        id: restore
+        env:
+          LOST_DATA: ec67824bcc3934954a8e9b65b73fec440d9ce33b   # last good data commit before 18.12 20:05
         run: |
           mkdir -p data site
-          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
-            git fetch --depth 1 origin data
+          # A network error must never look like "no data branch": that once started an empty database and
+          # force-pushed it over the history. ls-remote exits 2 only when the branch really does not exist.
+          rc=1
+          for i in 1 2 3 4 5; do
+            git ls-remote --exit-code --heads origin data >/dev/null 2>&1 && rc=0 || rc=$?
+            [ "$rc" = 0 ] || [ "$rc" = 2 ] && break
+            echo "ls-remote failed ($rc), retry $i"; sleep $((i * 5))
+          done
+          if [ "$rc" = 0 ]; then
+            for i in 1 2 3 4 5; do git fetch --depth 1 origin data && break; sleep $((i * 5)); done
+            git cat-file -e "FETCH_HEAD:arb.db" || { echo "::error::data branch not fetched: stopping"; exit 1; }
             for f in scanner.db arb.db last_hourly last_deploy; do
               if git cat-file -e "FETCH_HEAD:$f" 2>/dev/null; then
                 git show "FETCH_HEAD:$f" > "data/$f"
                 echo "restored $f: $(stat -c %s "data/$f") bytes"
               fi
             done
-          else
+            # one-off: the history lost on 18.12 (an empty database was force-pushed over it) is merged back
+            # from the last good snapshot; dbmerge marks the database, so this runs once
+            if ! python -c "import sqlite3,sys; d=sqlite3.connect('data/arb.db'); sys.exit(0 if d.execute(\"SELECT 1 FROM meta WHERE k='merged_from'\").fetchone() else 1)"; then
+              git fetch --depth 1 origin "$LOST_DATA" && mkdir -p old \
+                && git show FETCH_HEAD:arb.db > old/arb.db && git show FETCH_HEAD:scanner.db > old/scanner.db \
+                && PYTHONPATH=src python -m crypto_arb.dbmerge old data \
+                || echo "::warning::merge of the lost history failed"
+            fi
+          elif [ "$rc" = 2 ]; then
             echo "no data branch yet: starting a new database"
+          else
+            echo "::error::GitHub unreachable: not starting a new database"; exit 1
           fi
           # Bybit/Binance quotes pushed by the owner's PC (US runners are geo-blocked by both venues)
           if git ls-remote --exit-code --heads origin feed >/dev/null 2>&1; then
@@ -123,7 +145,7 @@ jobs:
           fi
 
       - name: Save database (branch `data`, one commit, force-pushed)
-        if: ${{ !cancelled() && (hashFiles('data/scanner.db') != '' || hashFiles('data/arb.db') != '') }}
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' && (hashFiles('data/scanner.db') != '' || hashFiles('data/arb.db') != '') }}
         env:
           TOKEN: ${{ github.token }}
         run: |
