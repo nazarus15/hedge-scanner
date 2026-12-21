@@ -261,3 +261,23 @@ def test_owner_events_and_daily_status(tmp_path, monkeypatch):
 def test_spark():
     assert tracking.spark([1.0]) == ""
     assert "var(--good)" in tracking.spark([-1.0, 2.0, 3.0])
+
+
+def test_report_twice_a_day(tmp_path, monkeypatch):
+    """Morning (09:00) and evening (21:00 Kyiv) report on every deal: mine, simulation, scanner tracking."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    assert bot.report_slot(datetime(2026, 12, 21, 6, 59, tzinfo=UTC)) == "2026-12-20 21"   # 08:59 Kyiv
+    assert bot.report_slot(datetime(2026, 12, 21, 7, 0, tzinfo=UTC)) == "2026-12-21 09"
+    assert bot.report_slot(datetime(2026, 12, 21, 19, 0, tzinfo=UTC)) == "2026-12-21 21"
+    db = _db(tmp_path, monkeypatch)
+    manage.enter(db, "d-0123abcd", NOW, cid="c1")
+    storage.meta_set(db, "owner_chat", "42")
+    tg = FakeTg([])
+    bot.notify(db, tg, [], NOW)
+    t = tg.sent[0]["text"]
+    assert "звіт" in t and "Мої угоди" in t and "Відкрито <b>1</b>" in t and "#/p/1" in t
+    bot.notify(db, tg, [], NOW + timedelta(hours=1))
+    assert len(tg.sent) == 1
+    bot.notify(db, tg, [], NOW + timedelta(hours=12))                 # past 21:00 Kyiv: the evening one
+    assert len(tg.sent) == 2 and "Вечірній" in tg.sent[1]["text"]

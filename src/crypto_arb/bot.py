@@ -1,19 +1,21 @@
 """The owner's private chat with the bot: notifications about the positions entered on the trade page.
 
 Entering, changing and closing positions happens on the site (trade.html); the bot only reports:
-events of each position (near the level, touched — sell the option, settled), a daily status at 09:00
-Kyiv, and answers /my (all positions) and /stats <id> (one), each with a link to the position's window.
+events of each position (near the level, touched — sell the option, settled), a report on every deal
+(mine, the simulation, the scanner's own tracking) at 09:00 and 21:00 Kyiv, and answers /my (all
+positions) and /stats <id> (one), each with a link to the position's window.
 Only the owner is served: TELEGRAM_CHAT_ID, or else the first person who writes to the bot.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape
 
-from . import storage, tracking
+from . import audit, storage, tracking
 from .alerts import PAGE
 from .channel import KYIV
 
@@ -108,6 +110,75 @@ def stats_text(db, pid: int, now: datetime) -> str | None:
     return "\n".join(lines)
 
 
+REPORT_HOURS = (9, 21)     # Kyiv: the morning and the evening report
+DONE = ("touched", "not_touched", "closed", "early", "closed_manual")
+
+
+def report_slot(now: datetime) -> str:
+    """'2026-12-21 09' from 09:00 to 21:00 Kyiv, '2026-12-21 21' after; before 09:00 the evening before."""
+    k = now.astimezone(KYIV)
+    h = max((x for x in REPORT_HOURS if k.hour >= x), default=None)
+    if h is None:
+        k, h = k - timedelta(days=1), REPORT_HOURS[-1]
+    return f"{k:%Y-%m-%d} {h:02d}"
+
+
+def _days_left(p: dict, now: datetime) -> float:
+    return (datetime.fromisoformat(p["contract"]["window_end"]) - now).total_seconds() / 86400.0
+
+
+def _group(name: str, rows, now: datetime, since: datetime, links: bool, max_live: int = 8) -> list[str]:
+    """One block of the report: open (now vs plan) and closed (result), the latest closes listed."""
+    plans = {r["id"]: json.loads(r["plan"]) for r in rows}
+    rows = [r for r in rows if r["status"] != "cancelled" and not audit.invalid(plans[r["id"]])]
+    live = [r for r in rows if r["status"] in tracking.LIVE]
+    done = [r for r in rows if r["status"] in DONE]
+    if not live and not done:
+        return []
+    val = sum(tracking.total(r) or 0.0 for r in live)
+    plan = sum(tracking.plan_min(plans[r["id"]]) + tracking.realized(plans[r["id"]]) for r in live)
+    cap = sum(plans[r["id"]]["capital"] for r in live)
+    out = [f"<b>{name}</b>", f"Відкрито <b>{len(live)}</b>"
+           + (f" · вкладено ${cap:,.0f} · зараз <b>{_usd(val)}</b> · план {_usd(plan)}" if live else "")]
+
+    def ref(r) -> str:
+        t = _title(plans[r["id"]])
+        return f'<a href="{site(r["id"])}">#{r["id"]} {t}</a>' if links else f"#{r['id']} {t}"
+
+    for r in sorted(live, key=lambda r: _days_left(plans[r["id"]], now))[:max_live]:
+        p = plans[r["id"]]
+        out.append(f"• {ref(r)} — {_usd(tracking.total(r))} (план {_usd(tracking.plan_min(p))}) · "
+                   f"{max(_days_left(p, now), 0):.1f} дн")
+    if len(live) > max_live:
+        out.append(f"• …і ще {len(live) - max_live}")
+    if done:
+        res = sum(tracking.total(r) or 0.0 for r in done)
+        wins = sum((tracking.total(r) or 0.0) > 0 for r in done)
+        out.append(f"Закрито <b>{len(done)}</b> · результат <b>{_usd(res)}</b> · у плюсі {wins}")
+        fresh = [r for r in done if r["closed"] and datetime.fromisoformat(r["closed"]) >= since]
+        for r in sorted(fresh, key=lambda r: r["closed"], reverse=True)[:6]:
+            st = tracking.STATUS.get(r["status"], r["status"])
+            out.append(f"  ✓ {ref(r)} — {_usd(tracking.total(r))} · {st}")
+        if len(fresh) > 6:
+            out.append(f"  …і ще {len(fresh) - 6} за 12 год")
+    return out
+
+
+def report_text(db, now: datetime) -> str:
+    """Morning / evening report on every deal: the owner's, the simulation's and the scanner's tracking."""
+    k = now.astimezone(KYIV)
+    evening = report_slot(now).endswith(f"{REPORT_HOURS[-1]:02d}")
+    since = now - timedelta(hours=12)
+    blocks = [_group("📒 Мої угоди", storage.my_positions(db, 500), now, since, True),
+              _group("🧪 Симуляція", storage.sim_positions(db, 2000), now, since, True),
+              _group("🤖 Автотрекінг сигналів", storage.all_positions(db, 2000), now, since, False, 5)]
+    body = "\n\n".join("\n".join(b) for b in blocks if b) or "Угод ще немає."
+    head = f"{'🌙 Вечірній' if evening else '🌅 Ранковий'} звіт · {k:%d.%m %H:%M}"
+    links = f'<a href="{PAGE}sim.html">Симуляція</a> · <a href="{TRADE}">Мої угоди</a>'
+    text = f"<b>{head}</b>\n\n{body}\n\n{links}"
+    return text if len(text) <= 4000 else text[:3990].rsplit("\n", 1)[0] + "\n…"
+
+
 def owner(db) -> str | None:
     env = os.getenv("TELEGRAM_CHAT_ID") or ""
     # a person's chat id is positive; a group or channel there is not the owner
@@ -172,8 +243,7 @@ def notify(db, tg, events: list[tuple[str | None, str]], now: datetime) -> None:
     for chat, e in events:
         m = re.search(r"#(\d+)", e)
         _send(tg, chat or me, (escape(e), button(int(m.group(1))) if m else None))
-    day = now.astimezone(KYIV).strftime("%Y-%m-%d")
-    if now.astimezone(KYIV).hour >= 9 and storage.meta_get(db, "daily_status") != day:
-        storage.meta_set(db, "daily_status", day)
-        if any(r["status"] in tracking.LIVE for r in storage.my_positions(db)):
-            _send(tg, me, ("🌅 " + status_text(db), None))
+    slot = report_slot(now)
+    if storage.meta_get(db, "report_slot") != slot:
+        storage.meta_set(db, "report_slot", slot)
+        _send(tg, me, (report_text(db, now), None))
