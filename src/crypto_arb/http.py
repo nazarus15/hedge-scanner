@@ -18,7 +18,8 @@ class VenueUnavailable(RuntimeError):
 
 
 class Http:
-    def __init__(self, min_interval: float = 0.12, timeout: float = 30.0, retries: int = 4,
+    # CLAUDE.md: at most 5 requests a second to a host (a scan is ~550 calls over 7 hosts: ~+1 min at most)
+    def __init__(self, min_interval: float = 0.2, timeout: float = 30.0, retries: int = 4,
                  relay: str | None = None, relay_token: str | None = None):
         self.client = httpx.Client(timeout=timeout, headers={"User-Agent": USER_AGENT,
                                                              "Accept-Encoding": "gzip"},
