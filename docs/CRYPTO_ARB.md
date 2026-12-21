@@ -10,10 +10,11 @@
 |---|---|
 | Скан | GitHub Actions `.github/workflows/collect.yml`, ланцюжок: кожен запуск ставить наступний через `workflow_dispatch` (~5 хв); cron `*/5` — лише резерв |
 | База | SQLite `data/arb.db`, зберігається в гілці `data` (1 коміт, force-push після кожного скану) |
-| Сайт | статичний HTML → GitHub Pages (деплой не частіше ніж раз на N хв, крок `gate`) |
+| Сайт | статичний HTML → GitHub Pages (деплой після кожного скану: `DEPLOY_EVERY_S = 0`, крок `gate`) |
 | Дії власника з сайту | `actions.json` у гілці `owner` (сторінка пише через GitHub API токеном, що живе лише в браузері) |
 | Bybit/Binance | блокують US-IP раннерів → **ретранслятор у ЄС** (`relay/`, Vercel fra1, безкоштовно; секрети `RELAY_URL`, `RELAY_TOKEN`; лише GET публічних market-data двох хостів). Запасний шлях — ПК (`feed --push` → гілка `feed`, старше 25 хв або датований майбутнім — годинник ПК поспішає — ігнорується) |
 | Telegram | секрети `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_CHANNEL_ID` (GitHub Secrets) |
+| HTTP | ≤ 5 запитів/с на хост (`http.Http`, `min_interval = 0.2`), бекоф на 429/5xx; Kalshi `/markets` — усі сторінки за `cursor` |
 
 **Кроки `collect.yml`:** restore (+ кількість позицій до скану) (`data` → `data/`; мережева помилка = `exit 1`, а не нова порожня БД — урок втрати 18.12;
 разове злиття старої історії `dbmerge`, мітка `meta.merged_from`) → fetch `owner:actions.json` → `crypto_arb scan` →
