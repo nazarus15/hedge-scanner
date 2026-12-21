@@ -248,7 +248,8 @@ class Outbox(Telegram):
 
 def resolve(db, configured: str | None, http=None) -> Telegram:
     token = os.getenv("TELEGRAM_BOT_TOKEN")
-    channel = os.getenv("TELEGRAM_CHANNEL_ID") or configured or storage.meta_get(db, "channel_id")
+    env = (os.getenv("TELEGRAM_CHANNEL_ID") or "").strip()      # a pasted secret may end in a newline
+    channel = env or configured or storage.meta_get(db, "channel_id")
     tg = Telegram(token, channel, http)
     if token and not channel:
         found = tg.discover_channel()
