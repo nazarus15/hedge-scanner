@@ -160,6 +160,11 @@ jobs:
           if [ "$after" -lt "$before" ]; then
             echo "::error::arb.db lost positions ($before -> $after): not saving over the history"; exit 1
           fi
+          # the daily backup is decided BEFORE the commit, so its date travels in the data branch: written after
+          # the copy (as before 21.12), it never reached the branch and backup-<day> was overwritten every run
+          today=$(date -u +%F)
+          backup=false
+          if [ "$(cat data/last_backup 2>/dev/null)" != "$today" ]; then backup=true; echo "$today" > data/last_backup; fi
           tmp=$(mktemp -d)
           for f in scanner.db arb.db last_hourly last_deploy last_backup contracts.json; do
             if [ -f "data/$f" ]; then cp "data/$f" "$tmp/"; fi
@@ -172,11 +177,9 @@ jobs:
             commit -qm "data $(date -u +%FT%TZ)"
           git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
           # a daily copy on 7 rotating branches (backup-Mon ... backup-Sun): a bad save can be undone
-          today=$(date -u +%F)
-          if [ "$(cat last_backup 2>/dev/null)" != "$today" ]; then
+          if [ "$backup" = true ]; then
             git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "data:backup-$(date -u +%a)" \
-              && echo "$today" > "$GITHUB_WORKSPACE/data/last_backup" && echo "backup-$(date -u +%a) saved" \
-              || echo "::warning::daily backup failed"
+              && echo "backup-$(date -u +%a) saved" || echo "::warning::daily backup failed"
           fi
 
       - name: Build pages
