@@ -11,7 +11,7 @@ from hedge_scanner.notify import send_telegram
 
 from . import scenarios, storage
 from .config import Config
-from .models import TOUCH_DOWN, Opportunity, option_url
+from .models import TOUCH_DOWN, Opportunity, option_url, safe_url
 
 MANUAL = "Рішення і виконання — вручну."   # CLAUDE.md: every alert carries the manual-execution line
 PAGE = "https://nazarus15.github.io/hedge-scanner/arb/"
@@ -52,7 +52,9 @@ def _opt(op) -> str:
 
 
 def _a(url: str, text: str) -> str:
-    return f'<a href="{escape(url, quote=True)}">{escape(text)}</a>'
+    # Telegram refuses a whole message with a non-http(s) link in it: such a link is dropped, the text kept
+    url = safe_url(url)
+    return f'<a href="{escape(url, quote=True)}">{escape(text)}</a>' if url else escape(text)
 
 
 def title(o: Opportunity, link: str | None = None) -> str:
