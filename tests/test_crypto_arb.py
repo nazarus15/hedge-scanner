@@ -1044,3 +1044,29 @@ def test_pending_market_gone_from_the_scan_is_not_a_touch(tmp_path):
     row = storage.get_position(db, pid)
     bet = p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"]
     assert row["status"] == "not_touched" and row["pnl"] == pytest.approx(p["n"] - bet)
+
+
+def test_hedge_first_option_expired_while_market_gone_keeps_its_value(tmp_path):
+    """The market left the scan, the option expired before the venue's answer: the option is valued at its
+    intrinsic value at the first scan after expiry (#188, #189 got 0 for an option in the money)."""
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    db = storage.connect(tmp_path / "a.db")
+    paper = PaperExecutor(db, capital=1000)
+    pid = paper.open(opp, NOW)
+    plan = json.loads(storage.get_position(db, pid)["plan"])
+    plan["option"]["expiry"] = storage.iso(NOW + timedelta(hours=1))
+    storage.update_plan(db, pid, plan)
+
+    class After:    # expired, the market gone, spot 54,000; the venue: touched
+        contracts, options, spots = [], [], {"BTC": 54000.0}
+
+    st = {plan["contract"]["market_id"]: {"closed": True, "yes_won": True, "yes_bid": None}}
+    paper.monitor(After, FakeVenues([], [], {}, {}, st), NOW + timedelta(hours=2))
+    row = storage.get_position(db, pid)
+    p = json.loads(row["plan"])
+    k = p["option"]["strike"]
+    leg = p["legs"][1]
+    assert p["opt_settled"] == pytest.approx(p["q"] * max(k - 54000.0, 0.0)) and p["opt_settled"] > 0
+    assert row["status"] == "unfilled"
+    assert row["pnl"] == pytest.approx(p["opt_settled"] - leg["est_cost_usd"] - leg["est_fee_usd"])

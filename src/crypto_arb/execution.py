@@ -169,6 +169,8 @@ class PaperExecutor:
             try:
                 self._px: dict = {}
                 if row["status"] == "pending":
+                    if p["filled"].get("opt") and p["strategy"] == "reverse_hedge" and p.get("option"):
+                        self._settle_option(row["id"], p, res.spots.get(p["coin"]), now)
                     ev = self._fill(row, p, contracts, options, venues, now)
                 else:
                     ev = self._step(row, p, contracts, options, res.spots.get(p["coin"]), venues, now)
@@ -304,6 +306,16 @@ class PaperExecutor:
         storage.update_plan(self.db, row["id"], p)
         return True, None
 
+    def _settle_option(self, pid: int, p: dict, spot, now: datetime) -> None:
+        """An option expiring before the bet settles to its intrinsic value at the spot of the first scan
+        after expiry (verify then takes the venue's own settlement price)."""
+        opt = p["option"]
+        if datetime.fromisoformat(opt["expiry"]) > now or p.get("opt_settled") is not None or not spot:
+            return
+        k = opt["strike"]
+        p["opt_settled"] = p["q"] * (max(k - spot, 0.0) if opt["opt_type"] == "put" else max(spot - k, 0.0))
+        storage.update_plan(self.db, pid, p)
+
     def _sell_back(self, p: dict, held: str, c, contracts: dict) -> tuple[float, float] | None:
         """P&L and price of selling a filled prediction leg back at its bid (an option is sold by
         _sell_option). held: 'bet' (YES on a cross deal, NO on a reverse hedge) or 'opt' (cross: the other
@@ -333,10 +345,11 @@ class PaperExecutor:
         k = opt["strike"]
         intrinsic = max(k - lvl, 0.0) if opt["opt_type"] == "put" else max(lvl - k, 0.0)
         expired = datetime.fromisoformat(opt["expiry"]) <= now
-        px = 0.0 if expired else max(bid, intrinsic if touched else 0.0)
+        # expired: settled at its intrinsic value (no fee), not sold
+        px = (p.get("opt_settled") or 0.0) / q if expired and q else max(bid, intrinsic if touched else 0.0)
         leg = p["legs"][1]
         cost = leg["est_cost_usd"] + leg["est_fee_usd"]
-        fee = option_fee(px, lvl, q, opt["fee_rate"], opt["fee_cap"]) if px else 0.0
+        fee = option_fee(px, lvl, q, opt["fee_rate"], opt["fee_cap"]) if px and not expired else 0.0
         pnl = q * px - fee - cost
         # its own status: the bet was never held, so there is no venue settlement to check (verify.DONE)
         status = "unfilled"
@@ -358,6 +371,8 @@ class PaperExecutor:
         pid, n, q, cap = row["id"], p["n"], p["q"], p["capital"]
         title = f"#{pid} {p['coin']} {p['contract']['title']}"
         if p["contract"]["key"] not in contracts:          # gone from the scan: ask the venue, on a schedule
+            if p["strategy"] in ("reverse_hedge",) and p.get("option"):
+                self._settle_option(pid, p, spot, now)    # at the first scan after expiry, not the next check
             due, late = self._status_due(row, p, now)
             if not due:
                 return late
@@ -391,10 +406,7 @@ class PaperExecutor:
         expired = datetime.fromisoformat(opt["expiry"]) <= now
         # an option that expires before the bet settles to its intrinsic value: cash kept by the position
         # (21.12: #119 was booked +$39.52 with the expired call at 0; it had settled in the money, +$524.91)
-        if expired and p.get("opt_settled") is None and spot:
-            k = opt["strike"]
-            p["opt_settled"] = q * (max(k - spot, 0.0) if opt["opt_type"] == "put" else max(spot - k, 0.0))
-            storage.update_plan(self.db, pid, p)
+        self._settle_option(pid, p, spot, now)
         settled = (p.get("opt_settled") or 0.0) if expired else 0.0
         touched = st["yes_won"] is True or (not st["closed"] and (st["yes_bid"] or 0) >= TOUCHED_YES_BID)
         if touched:
