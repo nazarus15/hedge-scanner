@@ -250,8 +250,38 @@ def notify(db, tg, events: list[tuple[str | None, str]], now: datetime) -> None:
         return
     for chat, e in events:
         m = re.search(r"#(\d+)", e)
-        _send(tg, chat or me, (escape(e), button(int(m.group(1))) if m else None))
+        try:      # one refused message must not take the others (or the report) with it
+            _send(tg, chat or me, (escape(e), button(int(m.group(1))) if m else None))
+        except Exception as ex:  # noqa: BLE001
+            print(f"::warning::bot event: {ex}")
     slot = report_slot(now)
     if storage.meta_get(db, "report_slot") != slot:
+        # the slot is marked sent only once it is sent (a failure is retried next scan, 3 times at most),
+        # in parts under Telegram's 4,096 characters (a longer one is refused whole)
+        same = storage.meta_get(db, "report_try_slot") == slot
+        tries = int(storage.meta_get(db, "report_tries") or 0) if same else 0
+        try:
+            for part in split_message(report_text(db, now)):
+                _send(tg, me, (part, None))
+        except Exception as ex:  # noqa: BLE001
+            print(f"::warning::bot report: {ex}")
+            storage.meta_set(db, "report_try_slot", slot)
+            storage.meta_set(db, "report_tries", str(tries + 1))
+            if tries + 1 < 3:
+                return
         storage.meta_set(db, "report_slot", slot)
-        _send(tg, me, (report_text(db, now), None))
+
+
+def split_message(text: str, limit: int = 4000) -> list[str]:
+    """Parts of at most `limit` characters, cut between lines (a tag never spans lines in these texts)."""
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:                    # one huge line: cut hard
+            parts.append(line[:limit])
+            line = line[limit:]
+        if cur and len(cur) + 1 + len(line) > limit:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    return [*parts, cur] if cur else parts

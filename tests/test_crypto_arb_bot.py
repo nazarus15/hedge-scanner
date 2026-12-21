@@ -295,3 +295,11 @@ def test_page_numbers_nan_and_bad_prices_refused(tmp_path):
                             _act(6, "prices", cid="c4", bet=-0.1)], NOW)
     assert [ok for _, ok, _ in out] == [False, False, False, True, False, False]
     assert storage.by_cid(db, "c1") is None and storage.by_cid(db, "c2") is None
+
+
+def test_split_message_under_telegram_limit():
+    text = "\n".join(f"рядок {i} " + "x" * 90 for i in range(100))      # ~10k characters
+    parts = bot.split_message(text)
+    assert len(parts) == 3 and all(len(x) <= 4000 for x in parts)
+    assert "\n".join(parts) == text
+    assert bot.split_message("y" * 9000) == ["y" * 4000, "y" * 4000, "y" * 1000]
