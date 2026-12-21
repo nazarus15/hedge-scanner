@@ -169,8 +169,11 @@ class Telegram:
         return self._http
 
     def call(self, method: str, **params) -> dict:
-        r = self.http.post(f"{API}/bot{self.token}/{method}", json=params)
-        d = r.json()
+        try:
+            r = self.http.post(f"{API}/bot{self.token}/{method}", json=params)
+            d = r.json()
+        except Exception as e:      # an httpx error's text may carry the URL, i.e. the token: type only
+            raise RuntimeError(f"Telegram {method}: {type(e).__name__}") from None
         if not d.get("ok"):
             # never log the URL: it contains the token
             raise RuntimeError(f"Telegram {method}: {d.get('error_code')} {d.get('description')}")

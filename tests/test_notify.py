@@ -1,8 +1,9 @@
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
-from hedge_scanner import storage
+from hedge_scanner import notify, storage
 from hedge_scanner.models import Signal
 from hedge_scanner.notify import DISCLAIMER, format_signal, record_alert, should_alert
 
@@ -66,3 +67,16 @@ def test_format_signal_optional_lines():
     assert "https://polymarket.com/event/x" in full
     assert full.endswith(DISCLAIMER)
     assert full.index("тонкий стакан") < full.index(DISCLAIMER)
+
+
+def test_send_telegram_network_error_does_not_raise_or_leak_token(monkeypatch, capsys):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:SECRET")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+
+    def boom(url, **kw):
+        raise httpx.ConnectError(f"cannot reach {url}")
+
+    monkeypatch.setattr(httpx, "post", boom)
+    assert notify.send_telegram("hi") is False
+    out = capsys.readouterr().out
+    assert "ConnectError" in out and "SECRET" not in out

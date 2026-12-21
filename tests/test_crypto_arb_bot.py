@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from crypto_arb import bot, manage, storage, tracking, trade
+from crypto_arb import bot, channel, manage, storage, tracking, trade
 from crypto_arb.execution import for_owner, scale_plan
 
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
@@ -306,3 +306,14 @@ def test_split_message_under_telegram_limit():
     assert len(parts) == 3 and all(len(x) <= 4000 for x in parts)
     assert "\n".join(parts) == text
     assert bot.split_message("y" * 9000) == ["y" * 4000, "y" * 4000, "y" * 1000]
+
+
+def test_telegram_call_error_never_shows_the_token():
+    class H:
+        def post(self, url, **kw):
+            raise OSError(f"connect failed: {url}")
+
+    tg = channel.Telegram("123:SECRET", "c", http=H())
+    with pytest.raises(RuntimeError) as e:
+        tg.call("sendMessage", text="x")
+    assert "SECRET" not in str(e.value) and e.value.__cause__ is None

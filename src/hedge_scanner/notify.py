@@ -86,6 +86,11 @@ def send_telegram(text: str) -> bool:
         return False
     import httpx  # noqa: PLC0415
 
-    r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                   json={"chat_id": chat, "text": text, "disable_web_page_preview": True}, timeout=15)
+    try:
+        r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                       json={"chat_id": chat, "text": text, "disable_web_page_preview": True}, timeout=15)
+    except httpx.HTTPError as e:
+        # a network error must not stop the scan, and its text may hold the URL with the bot token: type only
+        print(f"::warning::telegram: {type(e).__name__}")
+        return False
     return r.is_success
