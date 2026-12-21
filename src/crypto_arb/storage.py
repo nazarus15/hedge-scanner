@@ -304,6 +304,18 @@ def get_rules(db: sqlite3.Connection) -> dict[str, str]:
     return {r["key"]: r["text"] for r in db.execute("SELECT key, text FROM rules")}
 
 
+def same_level_open(db: sqlite3.Connection, plan: dict, source: str) -> int:
+    """Open positions of `source` on the same coin, direction, level and deadline day as `plan`: one move of
+    the price settles all of them together (21.12: up to 5 simulations on SOL ↓40 at once)."""
+    c = plan["contract"]
+    return db.execute(
+        "SELECT count(*) FROM paper_positions WHERE source = ? AND status IN ('open', 'pending') "
+        "AND json_extract(plan, '$.coin') = ? AND json_extract(plan, '$.contract.kind') = ? "
+        "AND json_extract(plan, '$.contract.level') = ? "
+        "AND substr(json_extract(plan, '$.contract.window_end'), 1, 10) = ?",
+        (source, plan["coin"], c["kind"], c["level"], (c.get("window_end") or "")[:10])).fetchone()[0]
+
+
 def has_position(db: sqlite3.Connection, key: str) -> bool:
     return db.execute("SELECT 1 FROM paper_positions WHERE key = ? AND status IN ('open', 'pending')",
                       (key,)).fetchone() is not None

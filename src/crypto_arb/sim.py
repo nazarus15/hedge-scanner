@@ -13,7 +13,7 @@ from html import escape
 from pathlib import Path
 
 from . import audit, nav, rules, storage
-from .execution import plan_of
+from .execution import MAX_SAME_LEVEL, plan_of, too_close
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
           "closed": "розраховано", "cancelled": "скасовано",
@@ -32,9 +32,12 @@ def open_all(db, deals: list, now: datetime, max_days: float = 7.0, capital: flo
     out = []
     for o in deals:
         left = days_left(o, now)
-        if left <= 0 or left > max_days or o.min_profit <= 0 or storage.ever_position(db, o.key, "sim"):
+        if (left <= 0 or left > max_days or o.min_profit <= 0 or storage.ever_position(db, o.key, "sim")
+                or too_close(o)):
             continue
         plan = plan_of(o, capital or o.capital)
+        if storage.same_level_open(db, plan, "sim") >= MAX_SAME_LEVEL:
+            continue
         status = "open" if all(plan["filled"].values()) else "pending"
         out.append(storage.insert_position(db, o.key, plan, now, status, source="sim"))
     return out
@@ -47,7 +50,10 @@ def open_risky(db, deals: list, now: datetime, max_days: float) -> list[int]:
         left = days_left(o, now)
         if left <= 0 or left > max_days or storage.ever_position(db, o.key, "sim"):
             continue
-        out.append(storage.insert_position(db, o.key, plan_of(o, o.capital), now, "open", source="sim"))
+        plan = plan_of(o, o.capital)
+        if storage.same_level_open(db, plan, "sim") >= MAX_SAME_LEVEL:
+            continue
+        out.append(storage.insert_position(db, o.key, plan, now, "open", source="sim"))
     return out
 
 

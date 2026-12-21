@@ -19,6 +19,8 @@ from .pricing import bs_price
 
 TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
+MIN_PAPER_DISTANCE = 0.02   # the scanner's own positions open only >= 2 % from the barrier
+MAX_SAME_LEVEL = 2          # ... and at most 2 at once on one coin / direction / level / deadline day
 OVERDUE_HOURS = 24.0        # no settlement this long after the deadline: tell the owner once
 PENDING_HOURS = 24.0        # maker: nothing filled by then -> cancel; option only -> bet at market or sell it
 
@@ -36,6 +38,16 @@ def void_invalid(db, now: datetime) -> list[str]:
                                 event=f"voided (was {was}): impossible quotes")
         out.append(f"#{r['id']} voided: {why}")
     return out
+
+
+def too_close(o: Opportunity, min_dist: float = MIN_PAPER_DISTANCE) -> bool:
+    """Spot within min_dist of the barrier: the touch is likely before the option can be sold calmly (#200
+    opened 1.5 % away). Strategies without a barrier path (digital spread) are never too close."""
+    c = o.contract
+    if o.strategy == "digital_spread" or not o.spot or not c.level:
+        return False
+    d = (o.spot - c.level) / c.level if c.kind == TOUCH_DOWN else (c.level - o.spot) / c.level
+    return d < min_dist
 
 
 def plan_of(o: Opportunity, capital_cap: float) -> dict:
@@ -56,7 +68,7 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         "legs": [dict(leg.__dict__, qty=leg.qty * s, est_cost_usd=leg.est_cost_usd * s,
                       est_fee_usd=leg.est_fee_usd * s) for leg in o.legs],
         "exits": [e.__dict__ for e in o.exits],
-        "execution": o.execution, "leg_exec": o.leg_exec,
+        "execution": o.execution, "leg_exec": o.leg_exec, "spot": o.spot,
         # limit prices: bet $/contract; second leg: option $/coin or the other market's $/contract
         "limits": {"bet": o.cost_bet / o.n_contracts if o.n_contracts else 0.0,
                    "opt": (o.cost_option / o.option_qty) if o.option_qty else
@@ -126,9 +138,11 @@ class PaperExecutor:
     early_gain: float = 0.0        # ... by more than this many USD
 
     def open(self, o: Opportunity, now: datetime | None = None) -> int | None:
-        if storage.has_position(self.db, o.key):
+        if storage.has_position(self.db, o.key) or too_close(o):
             return None
         plan = plan_of(o, self.capital)
+        if storage.same_level_open(self.db, plan, "auto") >= MAX_SAME_LEVEL:
+            return None
         status = "open" if all(plan["filled"].values()) else "pending"
         return storage.insert_position(self.db, o.key, plan, now or datetime.now(UTC), status)
 

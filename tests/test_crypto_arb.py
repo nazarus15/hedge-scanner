@@ -943,3 +943,25 @@ def test_settlement_checks_follow_the_deadline_and_report_a_hang(tmp_path):
     ev = paper.monitor(R, v, end + timedelta(hours=30, minutes=5))
     assert len(calls) == 5 and ev and "дедлайн минув" in ev[0]
     assert paper.monitor(R, v, end + timedelta(hours=30, minutes=10)) == []   # reported once
+
+
+def test_scanner_positions_keep_away_from_the_barrier_and_spread_out(tmp_path):
+    """#200 was opened 1.5 % from the barrier; up to 5 simulations sat on one level (SOL ↓40). The scanner's
+    own positions open >= 2 % away and at most 2 per coin / direction / level / deadline day."""
+    from crypto_arb.execution import too_close  # noqa: PLC0415
+
+    near = _opp()
+    near.spot = near.contract.level * 1.015                     # down barrier, spot 1.5 % above it
+    assert too_close(near) and not too_close(_opp())            # 60000 vs 55000: 9 % away
+    db = storage.connect(tmp_path / "a.db")
+    paper = PaperExecutor(db, capital=1000)
+    assert paper.open(near, NOW) is None
+    def other(strike):   # another option on the same bet level: another deal key
+        opp, _ = price_pair(contract(), option(strike=strike), [Level(0.87, 2000)], [Level(900.0, 50)],
+                            60000.0, F0, NOW)
+        return opp
+
+    ids = [paper.open(other(k), NOW) for k in (64000, 65000, 66000)]
+    assert ids[0] and ids[1] and ids[2] is None
+    deals = [other(k) for k in (63000, 64000, 65000)]
+    assert len(sim.open_all(db, deals, NOW, max_days=400)) == 2
