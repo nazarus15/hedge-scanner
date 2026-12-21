@@ -94,7 +94,8 @@ def test_live_venues_serve_fresh_feed_and_scan_prices_it(monkeypatch):
     assert any("з ПК, 5 хв" in n for n in opp.notes)
 
 
-@pytest.mark.parametrize(("feed", "msg"), [(None, "ні фіду з ПК"), (60, "застарів (60 хв)")])
+@pytest.mark.parametrize(("feed", "msg"), [(None, "ні фіду з ПК"), (60, "застарів (60 хв)"),
+                                         (-120, "майбутнім (120 хв)")])   # PC clock 2 h fast: not fresh
 def test_stale_or_missing_feed_reported_without_calling_blocked_api(feed, msg):
     f = Feed(_feed_doc(feed), NOW) if feed else None
     v = LiveVenues(cfg(), http=NoHttp(), feed=f, direct_feed_venues=False)

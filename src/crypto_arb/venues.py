@@ -22,7 +22,7 @@ class LiveVenues:
                  direct_feed_venues: bool = True):
         self.cfg = cfg
         self.direct_feed_venues = direct_feed_venues   # False on US runners: those venues geo-block them
-        self.feed = feed if feed and feed.age_min <= cfg.feed_max_age_min else None
+        self.feed = feed if feed and -10.0 <= feed.age_min <= cfg.feed_max_age_min else None
         self.stale_feed = feed if feed and not self.feed else None
         self.http = http or Http()
         self._books: dict[str, tuple[list[Level], list[Level]]] = {}
@@ -106,7 +106,9 @@ class LiveVenues:
         if v in self.blocked and v in health:          # refused already this scan: keep the venue's own error
             return []
         health[v] = {"ok": False, "n": 0, "error": (
-            f"фід з ПК застарів ({self.stale_feed.age_min:.0f} хв), ретранслятор не налаштований (RELAY_URL)"
+            (f"фід з ПК датований майбутнім ({-self.stale_feed.age_min:.0f} хв): годинник ПК поспішає"
+             if self.stale_feed.age_min < 0 else f"фід з ПК застарів ({self.stale_feed.age_min:.0f} хв)")
+            + ", ретранслятор не налаштований (RELAY_URL)"
             if self.stale_feed else "немає ні ретранслятора (RELAY_URL), ні фіду з ПК")}
         return []
 
