@@ -32,9 +32,12 @@ def test_cross_venue_sources_and_deadlines():
     assert [r["pnl"] for r in scenarios.of(risky)] == [7.0, 7.0, -93.0]      # neither pays
     later_no = dict(base, contract=_c("polymarket"), other_contract=_c("polymarket", end="2027-01-05T00:00:00+00:00"))
     rows = scenarios.of(later_no)
-    assert len(rows) == 3 and rows[2]["pnl"] == -93.0 and "01.01 і 05.01" in rows[2]["name"]
+    assert len(rows) == 3 and rows[2]["pnl"] == -93.0 and "01.01 00:00 UTC і 05.01" in rows[2]["name"]
     later_yes = dict(later_no, contract=later_no["other_contract"], other_contract=_c("polymarket"))
     assert scenarios.of(later_yes)[2]["pnl"] == 107.0
+    # the same date, one hour apart (live: a Polymarket YES closing an hour before the Kalshi NO)
+    hour = dict(later_no, other_contract=_c("polymarket", end="2027-01-01T01:00:00+00:00"))
+    assert scenarios.of(hour)[2]["pnl"] == -93.0 and "00:00 UTC і 01.01 01:00" in scenarios.of(hour)[2]["name"]
 
 
 def test_ladder_and_digital():

@@ -41,6 +41,11 @@ def _row(icon: str, name: str, pnl: float, note: str = "", hi: float | None = No
             "note": note}
 
 
+def _when(t: datetime) -> str:
+    """dd.mm HH:MM UTC: the deadlines of a pair can differ by an hour on the same date."""
+    return f"{t:%d.%m %H:%M} UTC"
+
+
 def of(d: dict) -> list[dict]:
     """[{icon, name, pnl, hi (upper bound or None), note}] — the expected cases first, the bad ones last."""
     c = d["contract"]
@@ -115,13 +120,14 @@ def of(d: dict) -> list[dict]:
                 out.append(_row("❌", "Шпилька лише на Binance", -cap,
                                 "NO на Polymarket програє, YES на Kalshi теж: не платить жодна"))
         ye, ne = c.get("window_end"), oc.get("window_end")
-        if ye and ne and _date(ye) != _date(ne):
+        if ye and ne:
             ye, ne = (x if isinstance(x, datetime) else datetime.fromisoformat(str(x)) for x in (ye, ne))
+        if ye and ne and abs((ye - ne).total_seconds()) > 60:    # an hour's gap counts too (same date)
             if ye < ne:
-                out.append(_row("❌", f"Торкнулось між {_date(ye)} і {_date(ne)}", -cap,
+                out.append(_row("❌", f"Торкнулось між {_when(ye)} і {_when(ne)}", -cap,
                                 "дедлайни різні: YES уже закрився без торкання, а NO програє"))
             else:
-                out.append(_row("💰", f"Торкнулось між {_date(ne)} і {_date(ye)}", n - cap + n,
+                out.append(_row("💰", f"Торкнулось між {_when(ne)} і {_when(ye)}", n - cap + n,
                                 "дедлайни різні: NO вже виплатив, а YES ще платить"))
         return out
     if st == "digital_spread":
