@@ -409,3 +409,23 @@ def test_verify_again_gives_the_same_pnl(tmp_path):
     storage.set_verify(db, row["id"], v | {"ver": 1})              # an older version: checked again
     verify.run(db, src, NOW + timedelta(days=32))
     assert storage.get_position(db, row["id"])["pnl"] == pytest.approx(first)
+
+
+def test_failing_check_backs_off_and_frees_the_slots(tmp_path):
+    """A check that raises waits RECHECK_MIN before it is tried again, so a few broken positions cannot
+    take all `limit` slots of every scan while the others are never checked."""
+    db = storage.connect(tmp_path / "f.db")
+    (old, plan), (new, _) = (_closed(db, "not_touched", 50.0),
+                             _closed(db, "not_touched", 50.0, closed=NOW + timedelta(days=30, hours=1)))
+
+    class Boom(Src):
+        def status(self, venue, market_id):
+            raise RuntimeError("venue down")
+
+    ok = Src({plan["contract"]["market_id"]: {"closed": True, "yes_won": False}}, NO_TOUCH, 60000.0)
+    t = NOW + timedelta(days=31)
+    assert verify.run(db, Boom({}), t, limit=1) == [f"#{new['id']}: перевірка не вдалась: venue down"]
+    log = verify.run(db, ok, t + timedelta(minutes=5), limit=1)
+    assert log[0].startswith(f"#{old['id']}:") and "не вдалась" not in log[0]   # the failed one waits
+    log = verify.run(db, ok, t + timedelta(minutes=40), limit=1)
+    assert log[0].startswith(f"#{new['id']}:")                                 # retried after RECHECK_MIN

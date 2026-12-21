@@ -249,14 +249,19 @@ def due(row, now: datetime) -> bool:
 def run(db, src, now: datetime, limit: int = 10) -> list[str]:
     """Check up to `limit` closed positions; paper ones take the checked P&L. Returns log lines."""
     log = []
+    # a check that keeps failing waits RECHECK_MIN, else ten such positions would take every scan's slots
+    fails = json.loads(storage.meta_get(db, "verify_fail") or "{}")
+    fails = {k: t for k, t in fails.items() if now - _t(t) < timedelta(minutes=RECHECK_MIN)}
     rows = [r for r in db.execute("SELECT * FROM paper_positions WHERE status IN ('touched','not_touched',"
-                                  "'closed') ORDER BY closed DESC").fetchall() if due(r, now)]
+                                  "'closed') ORDER BY closed DESC").fetchall()
+            if due(r, now) and str(r["id"]) not in fails]
     for r in rows[:limit]:
         plan = json.loads(r["plan"])
         try:
             v = verify(r, plan, src, now)
         except Exception as e:  # noqa: BLE001 - one position must not stop the others
             log.append(f"#{r['id']}: перевірка не вдалась: {e}"[:200])
+            fails[str(r["id"])] = storage.iso(now)
             continue
         storage.set_verify(db, r["id"], v)
         src_kind = r["source"] if "source" in r.keys() else "auto"
@@ -265,4 +270,5 @@ def run(db, src, now: datetime, limit: int = 10) -> list[str]:
             storage.update_position(db, r["id"], pnl=chk, now=now,
                                     event=f"перевірка: P&L ${r['pnl'] or 0:+.2f} → ${chk:+.2f}")
         log.append(f"#{r['id']}: {v['verdict']}")
+    storage.meta_set(db, "verify_fail", json.dumps(fails))
     return log
