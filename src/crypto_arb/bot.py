@@ -208,9 +208,13 @@ def handle(db, text: str, now: datetime) -> Reply:
 
 
 def _send(tg, chat: str, reply: Reply) -> None:
+    """In parts under Telegram's 4,096 characters (a longer message is refused whole); buttons on the last."""
     text, kb = reply
-    kw = {"reply_markup": kb} if kb else {}
-    tg.call("sendMessage", chat_id=chat, text=text, parse_mode="HTML", disable_web_page_preview=True, **kw)
+    parts = split_message(text) or [""]
+    for i, part in enumerate(parts):
+        kw = {"reply_markup": kb} if kb and i == len(parts) - 1 else {}
+        tg.call("sendMessage", chat_id=chat, text=part, parse_mode="HTML", disable_web_page_preview=True,
+                **kw)
 
 
 def poll(db, tg, now: datetime) -> int:
@@ -261,8 +265,7 @@ def notify(db, tg, events: list[tuple[str | None, str]], now: datetime) -> None:
         same = storage.meta_get(db, "report_try_slot") == slot
         tries = int(storage.meta_get(db, "report_tries") or 0) if same else 0
         try:
-            for part in split_message(report_text(db, now)):
-                _send(tg, me, (part, None))
+            _send(tg, me, (report_text(db, now), None))
         except Exception as ex:  # noqa: BLE001
             print(f"::warning::bot report: {ex}")
             storage.meta_set(db, "report_try_slot", slot)
