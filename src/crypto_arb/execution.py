@@ -176,7 +176,10 @@ class PaperExecutor:
                     ev = self._step(row, p, contracts, options, res.spots.get(p["coin"]), venues, now)
             except Exception as e:  # noqa: BLE001 - one position must not stop the monitor
                 ev = None
-                storage.update_position(self.db, row["id"], event=f"monitor error: {e}"[:200], now=now)
+                msg = f"monitor error: {e}"[:200]
+                last = (json.loads(row["events"] or "[]") or [{}])[-1].get("event")
+                if msg != last:     # a venue down for a day would add the same line every scan (288 a day)
+                    storage.update_position(self.db, row["id"], event=msg, now=now)
             manual = (row["source"] if "source" in row.keys() else "auto") == "manual"
             if not ev and self.early_close and row["source"] == "sim" and p["strategy"] != "futures_hedge":
                 ev = self._early(row, p, now)

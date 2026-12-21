@@ -1120,3 +1120,22 @@ def test_expired_option_after_window_end_no_uncovered_alert_and_no_fee(tmp_path)
     p = json.loads(row["plan"])
     assert row["status"] == "touched" and p["opt_settled"] > 0
     assert row["pnl"] == pytest.approx(p["opt_settled"] - p["capital"])
+
+
+def test_monitor_error_logged_once_while_it_repeats(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    opp = _opp()
+    paper = PaperExecutor(db, capital=1000)
+    pid = paper.open(opp, NOW)
+
+    class Down:
+        contracts, options, spots = [], [], {"BTC": 60000.0}
+
+    class Broken(FakeVenues):
+        def status(self, venue, market_id):
+            raise RuntimeError("gamma-api.polymarket.com: HTTP 403")
+
+    for k in range(3):
+        paper.monitor(Down, Broken([], [], {}, {}), NOW + timedelta(minutes=5 * (k + 1)))
+    events = [e["event"] for e in json.loads(storage.get_position(db, pid)["events"])]
+    assert sum("monitor error" in e for e in events) == 1
