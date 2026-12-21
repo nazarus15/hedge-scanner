@@ -108,6 +108,14 @@ def test_rules_pairs_direction_and_digital_timing():
              "source": SRC_CF_TRIMMED, "title": "k", "market_id": "b"}
     safe = by_id(rules.check(dict(base, strategy="cross_venue", other=other), now=NOW))
     assert safe["two_sources"]["lvl"] == "warn" and safe["deadlines"]["lvl"] == "ok"
+    # NO closing an hour after YES: a touch in that hour loses both legs (was only "info")
+    no_later = dict(other, window_end=storage.iso(NOW + timedelta(days=5, hours=1)))
+    def gap(o):
+        return by_id(rules.check(dict(base, strategy="cross_venue", other=o), now=NOW))["deadlines"]["lvl"]
+
+    assert gap(no_later) == "risk"
+    yes_later = dict(other, window_end=storage.iso(NOW + timedelta(days=4, hours=23)))
+    assert gap(yes_later) == "info"
     risky = dict(base, strategy="cross_venue", other=dict(base["contract"], market_id="b"),
                  contract=dict(other, market_id="a"))
     assert by_id(rules.check(risky, now=NOW))["two_sources"]["lvl"] == "risk"

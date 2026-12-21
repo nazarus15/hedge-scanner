@@ -258,7 +258,7 @@ def _pair(v: dict) -> list[dict]:
     e1, e2 = _t(c["window_end"]), _t(x.get("window_end"))
     if e2 and abs(_hours(e1, e2)) > 0.01:
         later = "NO" if e2 > e1 else "YES"
-        out.append({"id": "deadlines", "lvl": "warn" if later == "YES" else "info", "title": "Різні дедлайни",
+        out.append({"id": "deadlines", "lvl": "risk" if later == "NO" else "info", "title": "Різні дедлайни",
                     "text": f"YES до {_when(e1)}, NO до {_when(e2)}. Дотик між дедлайнами: "
                             + ("YES уже не виграє, NO програє." if later == "NO" else
                                "YES ще виграє, NO вже розрахований як виграш — плюс.")})
