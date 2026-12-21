@@ -8,11 +8,14 @@ again later; each listing only counts touches after its own startDate, so the ke
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from ..http import Http
 from ..models import SRC_BINANCE_1M, TOUCH_DOWN, TOUCH_UP, Contract, Level
 from . import fnum, iso
+
+log = logging.getLogger(__name__)
 
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
@@ -165,6 +168,8 @@ def discover(http: Http, coin: str, name: str) -> list[Contract]:
     for q in (f"what price will {name} hit", f"when will {name} hit", f"will {name} hit first"):
         d = http.get(f"{GAMMA}/public-search",
                      params={"q": q, "events_status": "active", "limit_per_type": 50})
+        if (d.get("pagination") or {}).get("hasMore"):     # 2-12 events today: more would be cut silently
+            log.warning("polymarket search %r: more than %d events, the rest is not read", q, 50)
         stubs += [s for s in d.get("events") or [] if s.get("slug") not in {x.get("slug") for x in stubs}]
     out = []
     for stub in stubs:
