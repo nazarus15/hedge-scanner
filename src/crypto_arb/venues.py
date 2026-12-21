@@ -103,6 +103,8 @@ class LiveVenues:
             h["n"] += len(got)
             h["age_min"] = round(self.feed.age_min, 1)
             return got
+        if v in self.blocked and v in health:          # refused already this scan: keep the venue's own error
+            return []
         health[v] = {"ok": False, "n": 0, "error": (
             f"фід з ПК застарів ({self.stale_feed.age_min:.0f} хв), ретранслятор не налаштований (RELAY_URL)"
             if self.stale_feed else "немає ні ретранслятора (RELAY_URL), ні фіду з ПК")}
