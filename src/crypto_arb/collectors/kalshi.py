@@ -53,7 +53,7 @@ def _vol_usd(m: dict) -> float | None:
     """24 h volume in USD: contracts x the YES mid (each contract trades YES at p against NO at 1 - p;
     the smaller side bounds what a resting order on either side can catch)."""
     n = fnum(m.get("volume_24h_fp"))
-    yb, ya = fnum(m.get("yes_bid_dollars")), fnum(m.get("yes_ask_dollars"))
+    yb, ya = _px(m, "yes_bid"), _px(m, "yes_ask")
     if n is None:
         return None
     mid = ((yb or 0.0) + (ya or 1.0)) / 2.0
@@ -71,7 +71,7 @@ def parse_market(m: dict, coin: str, series: str) -> Contract | None:
     end = iso(m.get("close_time"))
     if not end or m.get("status") not in (None, "active", "open"):
         return None
-    yb, ya = fnum(m.get("yes_bid_dollars")), fnum(m.get("yes_ask_dollars"))
+    yb, ya = _px(m, "yes_bid"), _px(m, "yes_ask")
     return Contract(
         venue="kalshi", coin=coin, kind=kind, level=level, window_start=iso(m.get("open_time")) or end,
         window_end=end, source=SRC_CF_TRIMMED, market_id=m["ticker"], title=m.get("title", ""),
@@ -130,11 +130,19 @@ def status(http: Http, ticker: str) -> dict:
     return parse_status(m)
 
 
+def _px(m: dict, k: str) -> float | None:
+    """A price in dollars (`<k>_dollars`) or, in older responses, in cents (`<k>`)."""
+    if m.get(k + "_dollars") is not None:
+        return fnum(m.get(k + "_dollars"))
+    c = fnum(m.get(k))
+    return c / 100.0 if c is not None else None
+
+
 def parse_status(m: dict) -> dict:
     result = (m.get("result") or "").lower()
     closed = m.get("status") not in (None, "active", "open")
     return {"closed": closed, "yes_won": {"yes": True, "no": False}.get(result),
-            "yes_bid": fnum(m.get("yes_bid_dollars"))}
+            "yes_bid": _px(m, "yes_bid")}
 
 
 def discover_digital(http: Http, coin: str, close: datetime) -> list[Contract]:

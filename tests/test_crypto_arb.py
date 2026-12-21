@@ -989,3 +989,10 @@ def test_unfilled_position_renders_everywhere(tmp_path):
     audit.report(row, json.loads(row["plan"]), [], None)
     trade.data(db, NOW + timedelta(days=2))
     bot.report_text(db, NOW + timedelta(days=2))
+
+
+def test_kalshi_status_reads_cents_and_dollars():
+    assert kalshi.parse_status({"status": "active", "yes_bid_dollars": "0.9900"})["yes_bid"] == 0.99
+    assert kalshi.parse_status({"status": "active", "yes_bid": 99})["yes_bid"] == 0.99
+    st = kalshi.parse_status({"status": "finalized", "result": "no"})
+    assert st["closed"] and st["yes_won"] is False and st["yes_bid"] is None
