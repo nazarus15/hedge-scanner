@@ -414,10 +414,11 @@ class PaperExecutor:
             if not bid and not expired:   # no quote: intrinsic at the current spot (the barrier if none)
                 k, at = opt["strike"], spot or p["contract"]["level"]
                 value = q * max(k - at, 0.0) if opt["opt_type"] == "put" else q * max(at - k, 0.0)
-            fee = option_fee(value / q if q else 0.0, spot or p["contract"]["level"], q,
-                             opt["fee_rate"], opt["fee_cap"])
+            fee = 0.0 if expired else option_fee(value / q if q else 0.0, spot or p["contract"]["level"], q,
+                                                 opt["fee_rate"], opt["fee_cap"])   # settled: no sale, no fee
             pnl = value - fee - cap
-            how = f"option sold at {bid:.2f}" if bid else (
+            how = f"option expired, settled at ${value:.2f}" if expired else \
+                f"option sold at {bid:.2f}" if bid else (
                 f"no bid: option valued at intrinsic {value / q if q else 0.0:.2f} on spot {spot:g}" if value
                 else "option sold at 0.00")
             storage.update_position(self.db, pid, status="touched", pnl=pnl, event=f"touched: {how}", now=now)
@@ -434,7 +435,8 @@ class PaperExecutor:
         storage.update_position(self.db, pid, mtm=mtm, now=now)
         lvl = p["contract"]["level"]
         seen = {e["event"] for e in json.loads(row["events"] or "[]")}
-        if expired and "uncovered" not in seen:
+        # uncovered only while the bet's window is still running: after its end the bet is just settling
+        if expired and "uncovered" not in seen and datetime.fromisoformat(p["contract"]["window_end"]) > now:
             storage.update_position(self.db, pid, event="uncovered", now=now)
             return f"⚠️ paper {title}: опціон сплив, ставка ще відкрита — вікно без покриття"
         if spot:

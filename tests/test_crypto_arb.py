@@ -1070,3 +1070,32 @@ def test_hedge_first_option_expired_while_market_gone_keeps_its_value(tmp_path):
     assert p["opt_settled"] == pytest.approx(p["q"] * max(k - 54000.0, 0.0)) and p["opt_settled"] > 0
     assert row["status"] == "unfilled"
     assert row["pnl"] == pytest.approx(p["opt_settled"] - leg["est_cost_usd"] - leg["est_fee_usd"])
+
+
+def test_expired_option_after_window_end_no_uncovered_alert_and_no_fee(tmp_path):
+    """The bet's window has ended and it is only settling: an expired option is no 'uncovered window'.
+    A touch booked after expiry counts the settled value with no sale fee."""
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW)
+    db = storage.connect(tmp_path / "a.db")
+    pid = PaperExecutor(db, capital=1000).open(opp, NOW)
+    plan = json.loads(storage.get_position(db, pid)["plan"])
+    plan["contract"]["window_end"] = storage.iso(NOW + timedelta(hours=1))
+    plan["option"]["expiry"] = storage.iso(NOW + timedelta(hours=2))
+    storage.update_plan(db, pid, plan)
+    paper = PaperExecutor(db, capital=1000)
+
+    class Settling:   # spot away from the barrier (no 'near' alert); the 65,000 put is still in the money
+        contracts, options, spots = [c], [], {"BTC": 60000.0}
+
+    assert paper.monitor(Settling, FakeVenues([], [], {}, {}), NOW + timedelta(hours=3)) == []
+    assert "uncovered" not in storage.get_position(db, pid)["events"]
+
+    class Touched:
+        contracts, options, spots = [contract(yes_bid=0.99, yes_ask=1.0)], [], {"BTC": 54000.0}
+
+    paper.monitor(Touched, FakeVenues([], [], {}, {}), NOW + timedelta(hours=4))
+    row = storage.get_position(db, pid)
+    p = json.loads(row["plan"])
+    assert row["status"] == "touched" and p["opt_settled"] > 0
+    assert row["pnl"] == pytest.approx(p["opt_settled"] - p["capital"])
