@@ -71,7 +71,7 @@ jobs:
           if [ "$rc" = 0 ]; then
             for i in 1 2 3 4 5; do git fetch --depth 1 origin data && break; sleep $((i * 5)); done
             git cat-file -e "FETCH_HEAD:arb.db" || { echo "::error::data branch not fetched: stopping"; exit 1; }
-            for f in scanner.db arb.db last_hourly last_deploy; do
+            for f in scanner.db arb.db last_hourly last_deploy last_backup; do
               if git cat-file -e "FETCH_HEAD:$f" 2>/dev/null; then
                 git show "FETCH_HEAD:$f" > "data/$f"
                 echo "restored $f: $(stat -c %s "data/$f") bytes"
@@ -90,6 +90,10 @@ jobs:
           else
             echo "::error::GitHub unreachable: not starting a new database"; exit 1
           fi
+          # positions are never deleted: the save step refuses a database with fewer (18.12 data loss)
+          python -c "import sqlite3; print(sqlite3.connect('data/arb.db').execute('SELECT count(*) FROM paper_positions').fetchone()[0])" \
+            > positions_before 2>/dev/null || echo 0 > positions_before
+          echo "positions before the scan: $(cat positions_before)"
           # Bybit/Binance quotes pushed by the owner's PC (US runners are geo-blocked by both venues)
           if git ls-remote --exit-code --heads origin feed >/dev/null 2>&1; then
             git fetch --depth 1 origin feed
@@ -149,8 +153,13 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
+          before=$(cat positions_before 2>/dev/null || echo 0)
+          after=$(python -c "import sqlite3; print(sqlite3.connect('data/arb.db').execute('SELECT count(*) FROM paper_positions').fetchone()[0])" 2>/dev/null || echo 0)
+          if [ "$after" -lt "$before" ]; then
+            echo "::error::arb.db lost positions ($before -> $after): not saving over the history"; exit 1
+          fi
           tmp=$(mktemp -d)
-          for f in scanner.db arb.db last_hourly last_deploy contracts.json; do
+          for f in scanner.db arb.db last_hourly last_deploy last_backup contracts.json; do
             if [ -f "data/$f" ]; then cp "data/$f" "$tmp/"; fi
           done
           cd "$tmp"
@@ -160,6 +169,13 @@ jobs:
           git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" \
             commit -qm "data $(date -u +%FT%TZ)"
           git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          # a daily copy on 7 rotating branches (backup-Mon ... backup-Sun): a bad save can be undone
+          today=$(date -u +%F)
+          if [ "$(cat last_backup 2>/dev/null)" != "$today" ]; then
+            git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "data:backup-$(date -u +%a)" \
+              && echo "$today" > "$GITHUB_WORKSPACE/data/last_backup" && echo "backup-$(date -u +%a) saved" \
+              || echo "::warning::daily backup failed"
+          fi
 
       - name: Build pages
         if: ${{ !cancelled() && steps.gate.outputs.deploy == 'true' }}
