@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from html import escape
 
 from . import audit, nav, rules, scenarios, storage, tracking
-from .models import option_url
+from .models import option_url, safe_url
 
 log = logging.getLogger(__name__)
 REPO = "nazarus15/hedge-scanner"
@@ -43,7 +43,7 @@ def _legs(p: dict) -> list[dict]:
             url = option_url(lg["venue"], lg["instrument"], p["coin"])
         out.append({"venue": VENUE.get(lg["venue"], lg["venue"]), "instrument": lg["instrument"],
                     "side": lg["side"], "outcome": lg["outcome"], "qty": lg["qty"], "price": lg["limit_price"],
-                    "cost": lg["est_cost_usd"], "fee": lg["est_fee_usd"], "url": url or ""})
+                    "cost": lg["est_cost_usd"], "fee": lg["est_fee_usd"], "url": safe_url(url)})
     return out
 
 
@@ -52,7 +52,7 @@ def _common(p: dict) -> dict:
         "name": _name(p), "coin": p["coin"], "strategy": p["strategy"],
         "strategy_ua": NAMES.get(p["strategy"], p["strategy"]),
         "venue": VENUE.get(p["contract"]["venue"], p["contract"]["venue"]),
-        "title": p["contract"]["title"], "url": p["contract"].get("url", ""),
+        "title": p["contract"]["title"], "url": safe_url(p["contract"].get("url")),
         "window_end": p["contract"]["window_end"], "kind": p["contract"]["kind"], "level": p["contract"]["level"],
         "capital": p["capital"], "min_profit": tracking.plan_min(p), "profit_nt": p["profit_not_touched"],
         "profit_t": p["profit_touched"], "apr": p.get("apr", 0.0), "days": p.get("days", 0.0),

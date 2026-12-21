@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import audit, nav, rules, scenarios, storage, tracking
 from .channel import safe_cross
-from .models import option_url
+from .models import option_url, safe_url
 
 FONTS = ('<link rel=preconnect href="https://fonts.gstatic.com" crossorigin><link rel=stylesheet '
          'href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:'
@@ -458,7 +458,7 @@ def _hedge_rows(opps: list[dict]) -> str:
         c, op = o["contract"], o["option"] or {}
         no_px = o["cost_bet"] / o["n_contracts"]
         opt_px = o["cost_option"] / o["option_qty"] if o["option_qty"] else 0.0
-        steps = [f"Купити <b>NO</b> на <a href='{escape(c['url'])}' target=_blank>{_v(c['venue'])}</a>: "
+        steps = [f"Купити <b>NO</b> на <a href='{escape(safe_url(c['url']) or '#', quote=True)}' target=_blank>{_v(c['venue'])}</a>: "
                  f"{o['n_contracts']:,.2f} × {no_px:.3f} {_tag_how(o, 'bet')}",
                  f"Купити <b>{escape(op.get('opt_type', ''))}</b> {_optlink(op)} на {_v(op.get('venue', ''))}: {o['option_qty']:g} × ${opt_px:,.2f} {_tag_how(o, 'opt')}"]
         if o.get("recovery_level"):
@@ -486,7 +486,7 @@ def _hedge_rows(opps: list[dict]) -> str:
 
 def _pair_leg(o: dict, side: str, x: dict, px: float, k: str, ladder: bool) -> str:  # noqa: PLR0917
     what = f" {_arrow(x)}{x['level']:,.6g} до {_date(x['window_end'])}" if ladder else ""
-    return (f"Купити <b>{side}</b>{what} на <a href='{escape(x['url'])}' target=_blank>{_v(x['venue'])}</a>: "
+    return (f"Купити <b>{side}</b>{what} на <a href='{escape(safe_url(x['url']) or '#', quote=True)}' target=_blank>{_v(x['venue'])}</a>: "
             f"{o['n_contracts']:,.0f} × {px:.3f} {_tag_how(o, k)}")
 
 
@@ -517,7 +517,7 @@ def _digital_rows(opps: list[dict]) -> str:
     for o in opps:
         c, lo, sh = o["contract"], o["option"], o["short_option"]
         bet, q = o["legs"][0]["outcome"], o["option_qty"]
-        steps = [f"Купити <b>{bet}</b> на <a href='{escape(c['url'])}' target=_blank>Kalshi</a>: "
+        steps = [f"Купити <b>{bet}</b> на <a href='{escape(safe_url(c['url']) or '#', quote=True)}' target=_blank>Kalshi</a>: "
                  f"{o['n_contracts']:,.0f} × {o['cost_bet'] / o['n_contracts']:.3f}",
                  f"Купити <b>{escape(lo['opt_type'])}</b> {_optlink(lo)} на "
                  f"{_v(lo['venue'])}: {q:g} × ${o['legs'][1]['limit_price']:,.2f}",
@@ -559,7 +559,7 @@ def _vol_gaps(gaps: list[dict]) -> str:
         return "<p class=muted>Немає даних.</p>"
     rows = "".join(
         f"<tr><td class=l>{escape(g['coin'])} {'↓' if g['kind'] == 'touch_down' else '↑'}{g['level']:,.6g} "
-        f"<a href='{escape(g['url'])}' target=_blank>{escape(g['venue'])}</a> <small>{g['days']:.0f} дн</small></td>"
+        f"<a href='{escape(safe_url(g['url']) or '#', quote=True)}' target=_blank>{escape(g['venue'])}</a> <small>{g['days']:.0f} дн</small></td>"
         f"<td>{g['yes']:.3f}</td><td>{g['bet_vol']:.0%}</td><td>{g['opt_iv']:.0%}</td>"
         f"<td class={'good' if g['ratio'] > 1 else 'warn'}><b>{g['ratio']:.2f}×</b></td>"
         f"<td class=l><small>{escape(g['opt'])}</small></td></tr>" for g in gaps)
@@ -614,6 +614,7 @@ def _paper_rows(db) -> str:
 
 
 def _btn(href: str | None, text: str, cls: str = "") -> str:
+    href = safe_url(href)
     if not href:
         return ""
     return f"<a class='btn {cls}' href='{escape(href, quote=True)}' target=_blank rel=noopener>{text}</a>"

@@ -12,7 +12,7 @@ from crypto_arb import futhedge, rules, scenarios, sim, storage, verify
 from crypto_arb.collectors import okx, polymarket
 from crypto_arb.engine import real_legs
 from crypto_arb.execution import PaperExecutor, plan_of
-from crypto_arb.models import TOUCH_DOWN, TOUCH_UP, Leg, Opportunity
+from crypto_arb.models import TOUCH_DOWN, TOUCH_UP, Leg, Opportunity, safe_url
 
 # ---------------------------------------------------------------- which first
 
@@ -273,3 +273,11 @@ def test_polymarket_status_finds_resolved_markets():
 
     st = polymarket.status(H(), "0xabc")
     assert st["closed"] is True and st["yes_won"] is False and calls[-1]["closed"] == "true"
+
+
+def test_safe_url_only_http():
+    """Links from venue data go into hrefs: javascript:/data: URLs must never reach the page."""
+    assert safe_url("https://polymarket.com/event/x") == "https://polymarket.com/event/x"
+    assert safe_url(" JavaScript:alert(1)") == ""
+    assert safe_url("data:text/html,x") == ""
+    assert safe_url(None) == ""

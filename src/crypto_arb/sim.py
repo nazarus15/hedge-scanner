@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import audit, nav, rules, storage
 from .execution import MAX_SAME_LEVEL, plan_of, too_close
+from .models import safe_url
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
           "closed": "розраховано", "cancelled": "скасовано", "unfilled": "ставка не виконалась",
@@ -137,7 +138,7 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
     closed = r["status"] not in ("open", "pending", "cancelled")
     rep = audit.report(r, p, storage.get_marks(db, r["id"]) if db else [], v) if closed else None
     detail = (f"<p><a class=open href='trade.html#/p/{r['id']}'>Відкрити сторінку угоди #{r['id']} →</a></p>"
-              f"<p><a href='{escape(c.get('url', ''), quote=True)}' target=_blank rel=noopener>"
+              f"<p><a href='{escape(safe_url(c.get('url')) or '#', quote=True)}' target=_blank rel=noopener>"
               f"{escape(c['title'])}</a> · {escape(second)}</p>"
               f"<p class=muted>Капітал ${p['capital']:,.2f} · не торкн. {_usd(p['profit_not_touched'])} · "
               f"торкн. {_usd(p['profit_touched'])} · гарантовано {_usd(p.get('min_profit'))}</p>"
@@ -240,7 +241,7 @@ def _futures_rows(fs: list[dict]) -> str:
         perp = next((lg for lg in o.get("legs", []) if lg.get("outcome") == "perp"), {})
         yes = o["cost_bet"] / o["n_contracts"] if o["n_contracts"] else 0.0
         side = "лонг" if perp.get("side") == "buy" else "шорт"
-        detail = (f"<p><a href='{escape(c.get('url', ''), quote=True)}' target=_blank rel=noopener>"
+        detail = (f"<p><a href='{escape(safe_url(c.get('url')) or '#', quote=True)}' target=_blank rel=noopener>"
                   f"{escape(c['title'])}</a></p><p>Купити YES {o['n_contracts']:,.2f} × {yes:.3f} · {side} "
                   f"{escape(perp.get('instrument', ''))} {o['option_qty']:.6g} від {perp.get('limit_price', 0):,.6g} "
                   f"(маржа ${o.get('margin') or 0:,.2f}) · RR 1.0 при {o.get('recovery_level') or 0:,.6g}</p>"
@@ -269,7 +270,7 @@ def _mirror_rows(ms: list[dict]) -> str:
     for o in ms:
         c, op = o["contract"], o.get("option") or {}
         yes = o["cost_bet"] / o["n_contracts"] if o["n_contracts"] else 0.0
-        detail = (f"<p><a href='{escape(c.get('url', ''), quote=True)}' target=_blank rel=noopener>"
+        detail = (f"<p><a href='{escape(safe_url(c.get('url')) or '#', quote=True)}' target=_blank rel=noopener>"
                   f"{escape(c['title'])}</a></p><p>Купити YES {o['n_contracts']:,.2f} × {yes:.3f} · продати "
                   f"{escape(op.get('instrument', ''))} {o['option_qty']:g} монет за ${o['premium']:,.2f} · "
                   f"найгірший викуп ${o['buyback']:,.2f}/монета</p>{scenarios.html(o)}"

@@ -219,6 +219,12 @@ def option_from_dict(d: dict) -> OptionQuote:
     return OptionQuote(**{k: v for k, v in d.items() if k in OptionQuote.__dataclass_fields__})
 
 
+def safe_url(url: object) -> str:
+    """A link from outside data goes into an href only if it is http(s): no javascript: or data: URLs."""
+    u = str(url or "").strip()
+    return u if u.lower().startswith(("https://", "http://")) else ""
+
+
 def option_url(venue: str, instrument: str, coin: str) -> str:
     """Web page of an option (or its chain, where the venue has no page per instrument)."""
     base = instrument.split("-", maxsplit=1)[0]
