@@ -30,6 +30,7 @@ class LiveVenues:
         self._cache: dict = {}
         self._kalshi_series: list[dict] | None = None
         self.blocked: set[str] = set()
+        self.via: dict[str, str] = {}      # bybit / binance: "direct" (or relay) | "feed", per scan
 
     def _run(self, venue: str, health: dict, fn, *args):
         if not self.cfg.enabled(venue) or venue in self.blocked:
@@ -77,8 +78,23 @@ class LiveVenues:
         return out
 
     def _feed_or_direct(self, v: str, coin: str, spec: dict, health: dict) -> list[OptionQuote]:
-        """Bybit/Binance: the PC feed while fresh, else a direct call (works only outside the US)."""
+        """Bybit/Binance: live (directly outside the US, through the EU relay on GitHub's runners), the PC
+        feed while fresh as the fallback."""
+        if self.direct_feed_venues and v not in self.blocked and self.via.get(v) != "feed":
+            if v == "bybit":
+                got = self._run(v, health, bybit.fetch, self.http, coin, spec[v])
+            else:
+                got = self._run(v, health, binance.fetch, self.http, coin, spec[v], self._cache)
+            if v not in self.blocked:
+                self.via[v] = "direct"
+                health[v]["via"] = "relay" if self.http.via_relay(bybit.HOST if v == "bybit"
+                                                                    else binance.HOST) else "direct"
+                return got
+            if not self.feed:
+                return got
+            health.pop(v, None)
         if self.feed:
+            self.via[v] = "feed"
             got = [o for o in self.feed.options if o.venue == v and o.coin == coin]
             fh = self.feed.health.get(v, {})
             h = health.setdefault(v, {"ok": bool(fh.get("ok", False)), "n": 0,
@@ -87,19 +103,13 @@ class LiveVenues:
             h["n"] += len(got)
             h["age_min"] = round(self.feed.age_min, 1)
             return got
-        if not self.direct_feed_venues:
-            health[v] = {"ok": False, "n": 0, "error": (
-                f"фід з ПК застарів ({self.stale_feed.age_min:.0f} хв): комп'ютер вимкнений?"
-                if self.stale_feed else "немає фіду з ПК (scripts/windows/setup_feed.ps1)")}
-            return []
-        if v == "bybit":
-            got = self._run(v, health, bybit.fetch, self.http, coin, spec[v])
-        else:
-            got = self._run(v, health, binance.fetch, self.http, coin, spec[v], self._cache)
-        return got
+        health[v] = {"ok": False, "n": 0, "error": (
+            f"фід з ПК застарів ({self.stale_feed.age_min:.0f} хв), ретранслятор не налаштований (RELAY_URL)"
+            if self.stale_feed else "немає ні ретранслятора (RELAY_URL), ні фіду з ПК")}
+        return []
 
     def quote_note(self, o: OptionQuote) -> str | None:
-        if self.feed and o.venue in FEED_VENUES:
+        if self.via.get(o.venue) == "feed":
             return f"котирування {o.venue} з ПК, {self.feed.age_min:.0f} хв тому — перевір перед входом"
         return None
 
@@ -128,7 +138,7 @@ class LiveVenues:
         return self._books[c.key]
 
     def opt_asks(self, o: OptionQuote) -> list[Level]:
-        if self.feed and o.venue in FEED_VENUES:
+        if self.feed and self.via.get(o.venue) == "feed":
             book = self.feed.books.get(o.key)
             if book:
                 return [Level(p, s) for p, s in book]

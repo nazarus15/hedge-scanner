@@ -30,7 +30,11 @@ def cmd_scan(a) -> int:
     now = datetime.now(UTC)
     feed = Feed.load(a.feed, now)
     on_us_runner = os.getenv("GITHUB_ACTIONS") == "true"
-    venues = LiveVenues(cfg, feed=feed, direct_feed_venues=not on_us_runner)
+    relay = os.getenv("RELAY_URL") or None          # EU relay for Bybit/Binance (relay/README.md)
+    from .http import Http
+
+    venues = LiveVenues(cfg, http=Http(relay=relay, relay_token=os.getenv("RELAY_TOKEN")), feed=feed,
+                        direct_feed_venues=not on_us_runner or bool(relay))
     if feed:
         print(f"PC feed: {len(feed.options)} options, {len(feed.books)} books, {feed.age_min:.0f} min old"
               + ("" if venues.feed else " (stale: ignored)"))

@@ -1,0 +1,1 @@
+{ "name": "hedge-scanner-relay", "private": true, "engines": { "node": ">=18" } }

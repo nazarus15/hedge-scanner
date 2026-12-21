@@ -12,7 +12,7 @@
 | База | SQLite `data/arb.db`, зберігається в гілці `data` (1 коміт, force-push після кожного скану) |
 | Сайт | статичний HTML → GitHub Pages (деплой не частіше ніж раз на N хв, крок `gate`) |
 | Дії власника з сайту | `actions.json` у гілці `owner` (сторінка пише через GitHub API токеном, що живе лише в браузері) |
-| Bybit/Binance | блокують US-IP раннерів → ПК власника (`python -m crypto_arb feed --push`, `scripts/windows/setup_feed.ps1`) читає `contracts.json` з гілки `data` і пушить `feed.json` у гілку `feed`; старше 25 хв — ігнорується |
+| Bybit/Binance | блокують US-IP раннерів → **ретранслятор у ЄС** (`relay/`, Vercel fra1, безкоштовно; секрети `RELAY_URL`, `RELAY_TOKEN`; лише GET публічних market-data двох хостів). Запасний шлях — ПК (`feed --push` → гілка `feed`, старше 25 хв ігнорується) |
 | Telegram | секрети `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_CHANNEL_ID` (GitHub Secrets) |
 
 **Кроки `collect.yml`:** restore (+ кількість позицій до скану) (`data` → `data/`; мережева помилка = `exit 1`, а не нова порожня БД — урок втрати 18.12;
@@ -150,6 +150,6 @@ pytest -q && ruff check src tests           # обов'язково перед �
 
 ## 11. Відомі обмеження
 
-- Bybit/Binance доступні лише поки працює ПК власника.
+- Bybit/Binance: через ретранслятор (налаштування — `relay/README.md`); без нього — лише поки працює ПК.
 - Розрахунок Polymarket (Binance) перевіряється через OKX-свічки — близький, але не той самий ринок.
 - Paper-fill лімітки оптимістичний (не враховує чергу в стакані).

@@ -1,0 +1,4 @@
+{
+  "regions": ["fra1"],
+  "functions": { "api/get.js": { "maxDuration": 30 } }
+}

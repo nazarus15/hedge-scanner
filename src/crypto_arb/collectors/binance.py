@@ -15,6 +15,7 @@ from ..models import Level, OptionQuote
 from . import fnum, ts_ms
 
 API = "https://eapi.binance.com/eapi/v1"
+HOST = "eapi.binance.com"
 
 
 def fetch(http: Http, coin: str, base: str, cache: dict) -> list[OptionQuote]:

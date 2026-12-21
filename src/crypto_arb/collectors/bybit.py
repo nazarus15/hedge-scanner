@@ -12,6 +12,7 @@ from ..models import Level, OptionQuote
 from . import fnum, ts_ms
 
 API = "https://api.bybit.com/v5"
+HOST = "api.bybit.com"
 
 
 def fetch(http: Http, coin: str, base: str) -> list[OptionQuote]:

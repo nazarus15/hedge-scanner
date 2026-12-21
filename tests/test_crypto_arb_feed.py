@@ -94,7 +94,7 @@ def test_live_venues_serve_fresh_feed_and_scan_prices_it(monkeypatch):
     assert any("з ПК, 5 хв" in n for n in opp.notes)
 
 
-@pytest.mark.parametrize(("feed", "msg"), [(None, "немає фіду"), (60, "застарів (60 хв)")])
+@pytest.mark.parametrize(("feed", "msg"), [(None, "ні фіду з ПК"), (60, "застарів (60 хв)")])
 def test_stale_or_missing_feed_reported_without_calling_blocked_api(feed, msg):
     f = Feed(_feed_doc(feed), NOW) if feed else None
     v = LiveVenues(cfg(), http=NoHttp(), feed=f, direct_feed_venues=False)
@@ -107,3 +107,47 @@ def test_feed_load_missing_or_broken(tmp_path):
     assert Feed.load(tmp_path / "none.json") is None
     (tmp_path / "bad.json").write_text("{not json")
     assert Feed.load(tmp_path / "bad.json") is None
+
+
+def test_relay_carries_only_bybit_and_binance():
+    """GitHub's US runners reach Bybit/Binance public market data through the EU relay (relay/): the full
+    URL goes in ?u=, the shared token in a header; every other venue is called directly."""
+    import httpx  # noqa: PLC0415
+
+    from crypto_arb.http import Http  # noqa: PLC0415
+
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.host, dict(req.url.params), req.headers.get("x-relay-token")))
+        return httpx.Response(200, json={"ok": 1})
+
+    h = Http(min_interval=0, relay="https://relay.example/api/get", relay_token="t")
+    h.client = httpx.Client(transport=httpx.MockTransport(handler))
+    h.get("https://api.bybit.com/v5/market/tickers", {"category": "option", "baseCoin": "BTC"})
+    h.get("https://www.deribit.com/api/v2/public/x")
+    want = "https://api.bybit.com/v5/market/tickers?category=option&baseCoin=BTC"
+    assert seen[0] == ("relay.example", {"u": want}, "t")
+    assert seen[1][0] == "www.deribit.com" and seen[1][2] is None
+
+
+def test_live_bybit_first_then_the_pc_feed():
+    calls = []
+
+    class Blocked(NoHttp):
+        relay = "https://relay.example"
+
+        def via_relay(self, host):
+            return True
+
+        def get(self, url, params=None):
+            calls.append(url)
+            from crypto_arb.http import VenueUnavailable  # noqa: PLC0415
+
+            raise VenueUnavailable("api.bybit.com via relay: HTTP 403")
+
+    f = Feed(_feed_doc(5), NOW)
+    v = LiveVenues(cfg(), http=Blocked(), feed=f, direct_feed_venues=True)
+    health = {}
+    got = v.options("BTC", {"bybit": "BTC"}, health)
+    assert calls and got and health["bybit"]["via"] == "pc-feed"     # relay refused: the fresh feed is used

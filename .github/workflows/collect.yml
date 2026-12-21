@@ -107,6 +107,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          RELAY_URL: ${{ secrets.RELAY_URL }}        # EU relay for Bybit/Binance (relay/README.md); empty: PC feed
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
         # channel posts are queued in data/outbox.json and sent by job `post` after the page is deployed
         run: |
           # what the owner did on the trade page (enter / change / close), applied by this scan
