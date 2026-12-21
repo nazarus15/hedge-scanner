@@ -317,3 +317,11 @@ def test_telegram_call_error_never_shows_the_token():
     with pytest.raises(RuntimeError) as e:
         tg.call("sendMessage", text="x")
     assert "SECRET" not in str(e.value) and e.value.__cause__ is None
+
+
+def test_owner_chat_id_from_env_is_trimmed(monkeypatch, tmp_path):
+    db = storage.connect(tmp_path / "o.db")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", " 12345\n")
+    assert bot.owner(db) == "12345"
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-100777")                  # a channel is not the owner
+    assert bot.owner(db) is None

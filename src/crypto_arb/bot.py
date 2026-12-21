@@ -188,9 +188,9 @@ def report_text(db, now: datetime) -> str:
 
 
 def owner(db) -> str | None:
-    env = os.getenv("TELEGRAM_CHAT_ID") or ""
+    env = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()   # a pasted secret may end in a newline
     # a person's chat id is positive; a group or channel there is not the owner
-    return env if env.lstrip().isdigit() else storage.meta_get(db, "owner_chat")
+    return env if env.isdigit() else storage.meta_get(db, "owner_chat")
 
 
 Reply = tuple[str, dict | None]
