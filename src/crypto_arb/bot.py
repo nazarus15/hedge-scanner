@@ -184,7 +184,7 @@ def report_text(db, now: datetime) -> str:
     head = f"{'🌙 Вечірній' if evening else '🌅 Ранковий'} звіт · {k:%d.%m %H:%M}"
     links = f'<a href="{PAGE}sim.html">Симуляція</a> · <a href="{TRADE}">Мої угоди</a>'
     text = f"<b>{head}</b>\n\n{body}\n\n{links}"
-    return text if len(text) <= 4000 else text[:3990].rsplit("\n", 1)[0] + "\n…"
+    return text           # a long report is sent in parts (_send), not cut: the cut dropped its end and links
 
 
 def owner(db) -> str | None:
