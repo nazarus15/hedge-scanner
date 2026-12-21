@@ -912,3 +912,34 @@ def test_hedge_first_unfilled_bet_sells_the_option_after_a_day(tmp_path):
     leg = json.loads(row["plan"])["legs"][1]
     assert row["status"] == "cancelled"
     assert -(leg["est_cost_usd"] + leg["est_fee_usd"]) < row["pnl"] < 0   # the spread, not the bet
+
+
+def test_settlement_checks_follow_the_deadline_and_report_a_hang(tmp_path):
+    """A market gone from the scan is asked about on a schedule after its deadline (every scan for an hour,
+    every 15 min to 6 h, then hourly), and a position unsettled a day after the deadline is reported once."""
+    db = storage.connect(tmp_path / "a.db")
+    opp = _opp()
+    paper = PaperExecutor(db, capital=1000)
+    paper.open(opp, NOW)
+    end = opp.contract.window_end
+    calls = []
+
+    class V(FakeVenues):
+        def status(self, venue, market_id):
+            calls.append(market_id)
+            return {"closed": False, "yes_won": None, "yes_bid": None}
+
+    class R:
+        contracts, options, spots = [], [], {"BTC": 61000.0}
+
+    v = V([], [], {}, {})
+    for minutes in (10, 15, 20):                                   # first hour: every scan
+        paper.monitor(R, v, end + timedelta(minutes=minutes))
+    assert len(calls) == 3
+    paper.monitor(R, v, end + timedelta(hours=2))                  # 2 h: due (last check 100 min ago)
+    paper.monitor(R, v, end + timedelta(hours=2, minutes=5))       # 5 min later: not yet
+    assert len(calls) == 4
+    paper.monitor(R, v, end + timedelta(hours=30))                 # hourly
+    ev = paper.monitor(R, v, end + timedelta(hours=30, minutes=5))
+    assert len(calls) == 5 and ev and "дедлайн минув" in ev[0]
+    assert paper.monitor(R, v, end + timedelta(hours=30, minutes=10)) == []   # reported once

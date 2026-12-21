@@ -19,6 +19,7 @@ from .pricing import bs_price
 
 TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
+OVERDUE_HOURS = 24.0        # no settlement this long after the deadline: tell the owner once
 PENDING_HOURS = 24.0        # maker: nothing filled by then -> cancel; option only -> bet at market or sell it
 
 
@@ -169,7 +170,7 @@ class PaperExecutor:
                                  self._px.get("bet"), self._px.get("opt"))
             if ev and manual:
                 self.manual.append((row["chat_id"], for_owner(ev)))
-            elif ev and row["source"] == "sim":
+            elif ev and row["source"] == "sim" and not ev.startswith("⏰"):   # a hang is told to the owner
                 self.sim.append(ev)
             elif ev:
                 events.append(ev)
@@ -239,6 +240,27 @@ class PaperExecutor:
                                 event=f"legging: {leg} leg bought at market {ask:.4g}, +${extra:.2f}")
         return f"⚠️ paper {title}: друга нога докуплена маркетом за {ask:.4g}, дорожче на ${extra:.2f}"
 
+    def _status_due(self, row, p: dict, now: datetime) -> tuple[bool, str | None]:
+        """When to ask a venue whether a market that left the scan has settled. Before the deadline a missing
+        market was most likely touched (one-touch markets resolve at once): every scan. After it, settlement
+        takes minutes to hours: every scan for the first hour, every 15 min up to 6 h, then hourly. A market
+        still unsettled a day after its deadline is reported once (21.12: 31 positions hung for up to 6.5 days
+        unnoticed while Polymarket's status call missed closed markets)."""
+        end = datetime.fromisoformat(p["contract"]["window_end"])
+        age_h = (now - end).total_seconds() / 3600.0
+        last = p.get("status_checked")
+        every = 0.0 if age_h <= 1.0 else 15.0 if age_h <= 6.0 else 60.0
+        if last and every and (now - datetime.fromisoformat(last)).total_seconds() / 60.0 < every:
+            seen = {e["event"] for e in json.loads(row["events"] or "[]")}
+            if age_h > OVERDUE_HOURS and "overdue" not in seen:
+                storage.update_position(self.db, row["id"], event="overdue", now=now)
+                return False, (f"⏰ paper #{row['id']} {p['coin']} {p['contract']['title']}: дедлайн минув "
+                               f"{age_h:.0f} год тому, біржа ще не розрахувала — перевір вручну")
+            return False, None
+        p["status_checked"] = storage.iso(now)
+        storage.update_plan(self.db, row["id"], p)
+        return True, None
+
     def _sell_option(self, row, p: dict, options: dict, touched: bool, now: datetime) -> str:
         """Hedge first, the bet never filled: sell the option back at its bid (at a touch, at least its
         intrinsic value at the barrier). The result is the option's round trip, usually a small loss."""
@@ -271,6 +293,10 @@ class PaperExecutor:
     def _step(self, row, p: dict, contracts: dict, options: dict, spot, venues, now: datetime) -> str | None:
         pid, n, q, cap = row["id"], p["n"], p["q"], p["capital"]
         title = f"#{pid} {p['coin']} {p['contract']['title']}"
+        if p["contract"]["key"] not in contracts:          # gone from the scan: ask the venue, on a schedule
+            due, late = self._status_due(row, p, now)
+            if not due:
+                return late
         st = self._state(p["contract"], contracts, venues)
 
         if p["strategy"] == "digital_spread":
