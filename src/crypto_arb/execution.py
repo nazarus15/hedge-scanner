@@ -425,7 +425,10 @@ class PaperExecutor:
             return (f"📄 paper {title}: ТОРКНУЛОСЬ — опціон продано, P&L ${pnl:+.2f} "
                     f"(план B ${p['profit_touched']:+.2f})")
         if st["closed"] and st["yes_won"] is False:
-            pnl = n + (q * bid if not expired else settled) - cap
+            # the option left over is sold at its bid, with the sale fee (as at a touch); expired: settled
+            fee = option_fee(bid, spot or p["contract"]["level"], q, opt["fee_rate"], opt["fee_cap"]) \
+                if bid and not expired else 0.0
+            pnl = n + (q * bid - fee if not expired else settled) - cap
             storage.update_position(self.db, pid, status="not_touched", pnl=pnl, event="resolved NO", now=now)
             return f"📄 paper {title}: не торкнулось, NO = $1, P&L ${pnl:+.2f}"
 

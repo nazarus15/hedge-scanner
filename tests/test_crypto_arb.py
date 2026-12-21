@@ -421,6 +421,27 @@ def test_paper_not_touched_pays_n(tmp_path):
     assert row["pnl"] == pytest.approx(plan["n"] + plan["q"] * 4000 - 1000)
 
 
+def test_paper_not_touched_sells_live_option_with_fee(tmp_path):
+    """NO resolved while the option still lives: it is sold at its bid minus the sale fee, as at a touch."""
+    db = storage.connect(tmp_path / "a.db")
+    opp = _opp()
+    paper = PaperExecutor(db, capital=1000)
+    paper.open(opp, NOW)
+    plan = json.loads(storage.open_positions(db)[0]["plan"])
+    o = plan["option"]
+
+    class R:
+        contracts, options, spots = [], [option(ask=310, bid=300)], {"BTC": 70000.0}
+
+    v = FakeVenues([], [], {}, {}, {opp.contract.market_id: {"closed": True, "yes_won": False,
+                                                             "yes_bid": None}})
+    paper.monitor(R, v, NOW + timedelta(days=5))
+    row = storage.all_positions(db)[0]
+    fee = fees.option_fee(300.0, 70000.0, plan["q"], o["fee_rate"], o["fee_cap"])
+    assert fee > 0 and row["status"] == "not_touched"
+    assert row["pnl"] == pytest.approx(plan["n"] + plan["q"] * 300.0 - fee - plan["capital"])
+
+
 def test_plan_of_scales_legs():
     opp = _opp()
     p = plan_of(opp, opp.capital / 2)
