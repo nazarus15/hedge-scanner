@@ -213,7 +213,10 @@ def book(http: Http, c: Contract) -> tuple[list[Level], list[Level]]:
 def status(http: Http, condition_id: str) -> dict:
     """{'closed', 'yes_won', 'yes_bid'} of one market (paper monitor). 'cid#side': a "which first" side."""
     cid, _, side = condition_id.partition("#")
-    ms = http.get(f"{GAMMA}/markets", params={"condition_ids": cid})
+    # Gamma lists only open markets unless asked for closed ones: without the second query a resolved
+    # market was "not found" and its positions never settled (none ever closed as "not touched")
+    ms = http.get(f"{GAMMA}/markets", params={"condition_ids": cid}) or \
+        http.get(f"{GAMMA}/markets", params={"condition_ids": cid, "closed": "true"})
     m = ms[0] if ms else {}
     return parse_first_status(m, int(side)) if side else parse_status(m)
 

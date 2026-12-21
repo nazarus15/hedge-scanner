@@ -258,3 +258,18 @@ def test_dbmerge_puts_the_lost_history_back(tmp_path):
     assert db.execute("SELECT v FROM meta WHERE k = 'channel_id'").fetchone()[0] == "-100"
     db.close()
     assert dbmerge.merge(old, cur)["arb"] == {"already": 1}                                    # once only
+
+
+def test_polymarket_status_finds_resolved_markets():
+    """Gamma hides closed markets unless closed=true: the monitor must still see the resolution."""
+    calls = []
+
+    class H:
+        def get(self, url, params=None):
+            calls.append(params)
+            if params.get("closed") == "true":
+                return [{"closed": True, "outcomes": '["Yes", "No"]', "outcomePrices": '["0", "1"]'}]
+            return []
+
+    st = polymarket.status(H(), "0xabc")
+    assert st["closed"] is True and st["yes_won"] is False and calls[-1]["closed"] == "true"
