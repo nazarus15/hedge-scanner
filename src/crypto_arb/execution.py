@@ -19,7 +19,7 @@ from .pricing import bs_price
 
 TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
-PENDING_HOURS = 24.0        # maker: a limit not filled by then -> finish the trade at market or cancel
+PENDING_HOURS = 24.0        # maker: no limit filled by then -> cancel (one filled: other at market)
 
 
 def void_invalid(db, now: datetime) -> list[str]:
@@ -205,14 +205,15 @@ class PaperExecutor:
         if filled["bet"] and filled["opt"]:
             storage.update_position(self.db, pid, status="open", event="limits filled", now=now)
             return f"📄 paper {title}: обидва ліміти виконані — позиція відкрита"
-        opened = datetime.fromisoformat(row["opened"])
-        if (now - opened).total_seconds() / 3600.0 < PENDING_HOURS:
-            return None
         if not filled["bet"] and not filled["opt"]:
-            storage.update_position(self.db, pid, status="cancelled", pnl=0.0,
-                                    event=f"cancelled: limits not filled in {PENDING_HOURS:.0f} h", now=now)
+            opened = datetime.fromisoformat(row["opened"])
+            if (now - opened).total_seconds() / 3600.0 >= PENDING_HOURS:
+                storage.update_position(self.db, pid, status="cancelled", pnl=0.0, now=now,
+                                        event=f"cancelled: limits not filled in {PENDING_HOURS:.0f} h")
             return None
-        # one leg filled: finish the other at market (legging cost reduces both branches)
+        # one leg filled: finish the other at market AT ONCE (legging cost reduces both branches). Waiting for
+        # the limit left the bet unhedged: 7 of the first 33 simulated reverse hedges were touched in that gap
+        # and lost the whole bet (-$2,586 against a plan of +$90) - far more than the spread the limit saves.
         leg = "opt" if filled["bet"] else "bet"
         ask = second_ask if leg == "opt" else bet_ask
         if ask is None:

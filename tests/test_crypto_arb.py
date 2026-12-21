@@ -555,7 +555,8 @@ def test_paper_maker_fills_only_when_market_reaches_limit(tmp_path):
     assert row["id"] == pid and row["status"] == "open" and "виконані" in ev[0]
 
 
-def test_paper_maker_one_leg_then_market_after_timeout(tmp_path):
+def test_paper_maker_one_leg_then_market_at_once(tmp_path):
+    """One limit filled -> the other leg is bought at market in the same scan (no unhedged waiting)."""
     db = storage.connect(tmp_path / "a.db")
     c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
     opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
@@ -566,8 +567,7 @@ def test_paper_maker_one_leg_then_market_after_timeout(tmp_path):
     class R:   # NO limit filled, option still at 900
         contracts, options, spots = [contract(yes_bid=0.14, yes_ask=0.15)], [o], {"BTC": 60000.0}
 
-    paper.monitor(R, FakeVenues([], [], {}, {}), NOW + timedelta(hours=1))
-    ev = paper.monitor(R, FakeVenues([], [], {}, {}), NOW + timedelta(hours=25))
+    ev = paper.monitor(R, FakeVenues([], [], {}, {}), NOW + timedelta(minutes=5))
     row = storage.all_positions(db)[0]
     plan = json.loads(row["plan"])
     extra = (900.0 - 850.0) * plan0["q"]

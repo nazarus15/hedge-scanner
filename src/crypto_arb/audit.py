@@ -291,7 +291,7 @@ def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> di
         story.append(f"Ставку куплено, а лімітний ордер на {(p.get('option') or {}).get('instrument', 'другу ногу')} так і не "
                      f"виконався (ринок не дійшов до ліміту {_px((p.get('limits') or {}).get('opt'))}). Рівень торкнули, поки "
                      f"хеджу не було: ставка програла — втрачено ${lost:,.2f}. Так працює ризик лімітних ордерів: "
-                     "друга нога докуповується маркетом лише через 24 год.")
+                     "тоді друга нога докуповувалась маркетом лише через 24 год; тепер — одразу на наступному скані.")
     elif strategy == "reverse_hedge" and st == "touched":
         sold = RE_SOLD.search(ev)
         exit_plan = (b + cap) / q if q else None
