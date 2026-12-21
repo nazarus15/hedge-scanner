@@ -117,7 +117,7 @@ def leg_quotes(c: Contract, o: OptionQuote, f: Filters):
         bet = (no_limit(c), bet_maker_fee_rate(c), True)
     else:
         bet = (c.no_ask, bet_fee_rate(c), False)
-    if option_spread_ok(o, f) and opt_limit(o) is not None:
+    if not f.hedge_first and option_spread_ok(o, f) and opt_limit(o) is not None:
         opt = (opt_limit(o), opt_fee_rate(o, True), True)
     else:
         opt = (o.ask, opt_fee_rate(o), False)

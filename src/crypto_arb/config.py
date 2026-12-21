@@ -16,11 +16,13 @@ class Filters:
     min_apr: float = 0.10
     min_capital_usd: float = 50.0
     max_capital_usd: float = 100000.0
-    max_uncovered_days: float = 3.0
-    max_uncovered_frac: float = 0.07        # long bets: the gap may also be up to 7 % of the time left
+    # 15.12: daily bets hedged by an option expiring 21 h before the deadline lost the whole capital when the
+    # touch came after the expiry (#38-#50, -$2,328). No fixed gap: only up to 7 % of the time left.
+    max_uncovered_days: float = 0.0
+    max_uncovered_frac: float = 0.07        # long bets: the gap may be up to 7 % of the time left
     min_days_left: float = 0.25
     min_option_hours: float = 6.0           # the hedge option must live at least this long after the entry
-    min_cover_frac: float = 0.5             # ... and cover at least this share of the bet's remaining window
+    min_cover_frac: float = 0.93            # ... and cover at least this share of the bet's remaining window
     max_option_spread: float = 0.35
     min_barrier_distance: float = 0.005
     max_strike_distance: float = 0.6
@@ -32,6 +34,9 @@ class Filters:
     maker_max_option_spread: float = 0.15   # maker: option (ask - bid) / ask at most 15 %
     min_profit_frac: float = 0.003          # guaranteed at least 0.3 % of the capital (worth the manual work)
     max_yes: float = 0.97                   # YES at/above this: touched already (the touch branch is gone)
+    # maker: the option is bought at market FIRST, only the bet rests as a limit. 18 of 30 touched paper
+    # positions (-$4,717) had the bet filled and the option not: a naked bet at the touch.
+    hedge_first: bool = True
     r2_buffer: float = 0.01                 # R2: short strike at least 1 % away from X (index basis)
 
 

@@ -240,6 +240,7 @@ def option(strike=65000.0, ask=900.0, bid=850.0, days=31, opt_type="put", venue=
 
 F0 = Filters(touch_exit_haircut=0.0, exit_iv_factor=0.0, max_capital_usd=1e9, min_capital_usd=0,
              min_profit_usd=0, min_apr=0)
+FL = replace(F0, hedge_first=False)   # the old maker mode: both legs as limits (tests of the limit fill)
 
 
 def test_price_pair_matches_hand_calc():
@@ -441,7 +442,7 @@ def test_save_run_and_render(tmp_path):
 def test_repo_config_loads():
     c = load(Path(__file__).parents[1] / "config" / "arb.yaml")
     assert {"BTC", "ETH", "SOL"} <= set(c.coins)
-    assert c.filters.max_uncovered_days == 3
+    assert c.filters.max_uncovered_days == 0 and c.filters.hedge_first   # 15.12 losses: no gap, hedge first
 
 
 # ---------- all profitable levels: ladder, pooled options, page details ----------
@@ -513,21 +514,21 @@ def test_maker_pricing_uses_limits_and_maker_fees():
     c = contract(venue="kalshi", yes_bid=0.13, yes_ask=0.15)          # NO bid .85, ask .87
     o = option(ask=900, bid=850)
     o.tick = 5.0
-    opp, why = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    opp, why = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, FL, NOW, "maker")
     assert why == "ok" and opp.execution == "maker"
     assert opp.legs[0].limit_price == pytest.approx(0.86)
     assert opp.cost_option / opp.option_qty == pytest.approx(855.0)
     # size = flow at the best asks: min(3000 NO, 0.2 coin x 10000 cover) = 2000 NO, q = 0.2
     assert opp.n_contracts == 2000 and opp.option_qty == pytest.approx(0.2)
     assert opp.fee_bet == fees.kalshi_fee(2000, 0.86, fees.KALSHI_MAKER_K)
-    tk, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "taker")
+    tk, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, FL, NOW, "taker")
     assert opp.min_profit > tk.min_profit                              # limits are cheaper than market
 
 
 def test_scan_maker_mode_attaches_taker_reference():
     c, o = contract(), option()
     v = FakeVenues([c], [o], {c.key: ([Level(0.87, 2000)], [])}, {o.key: [Level(900.0, 50)]})
-    (opp,) = scan(cfg("maker"), v, NOW).opportunities
+    (opp,) = scan(cfg("maker", hedge_first=False), v, NOW).opportunities
     assert opp.execution == "maker" and opp.taker_ref and opp.taker_ref["min_profit"] < opp.min_profit
 
 
@@ -559,7 +560,7 @@ def test_paper_maker_one_leg_then_market_at_once(tmp_path):
     """One limit filled -> the other leg is bought at market in the same scan (no unhedged waiting)."""
     db = storage.connect(tmp_path / "a.db")
     c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
-    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, FL, NOW, "maker")
     paper = PaperExecutor(db, capital=1000)
     paper.open(opp, NOW)
     plan0 = json.loads(storage.open_positions(db)[0]["plan"])
@@ -595,13 +596,13 @@ def test_maker_uses_market_for_a_wide_leg():
     """Each leg: a limit where the book is narrow, else the best ask at market (with the taker fee)."""
     wide_bet = contract(yes_bid=0.20, yes_ask=0.30)                  # NO .70 / .80: bet at market
     nb, ob = [Level(0.80, 100)], [Level(900.0, 1)]
-    opp, why = price_pair(wide_bet, option(), nb, ob, 60000.0, F0, NOW, "maker")
+    opp, why = price_pair(wide_bet, option(), nb, ob, 60000.0, FL, NOW, "maker")
     assert opp and opp.leg_exec == {"bet": "market", "opt": "limit"}
     assert opp.cost_bet / opp.n_contracts == 0.80
     no_bid = option(bid=None)                                         # option without a bid: at market
-    opp, _ = price_pair(contract(), no_bid, [Level(0.87, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
+    opp, _ = price_pair(contract(), no_bid, [Level(0.87, 100)], [Level(900.0, 1)], 60000.0, FL, NOW, "maker")
     assert opp.leg_exec == {"bet": "limit", "opt": "market"} and opp.cost_option / opp.option_qty == 900.0
-    _, why = price_pair(wide_bet, no_bid, [Level(0.80, 100)], [Level(900.0, 1)], 60000.0, F0, NOW, "maker")
+    _, why = price_pair(wide_bet, no_bid, [Level(0.80, 100)], [Level(900.0, 1)], 60000.0, FL, NOW, "maker")
     assert why.startswith("no leg suits a limit")
 
 
@@ -747,10 +748,10 @@ def test_deal_links_point_to_the_page_row(tmp_path):
 def test_bet_limit_capped_by_24h_volume_else_market():
     o = option()
     thin = contract(volume_24h_usd=87.0)          # $87 a day: a limit at .86 catches <= 50.6 contracts
-    opp, _ = price_pair(thin, o, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, F0, NOW, "maker")
+    opp, _ = price_pair(thin, o, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, FL, NOW, "maker")
     assert opp.leg_exec["bet"] == "limit" and opp.n_contracts == pytest.approx(0.5 * 87 / 0.86, abs=0.01)
     dead = contract(volume_24h_usd=0.0)           # nothing traded: the bet is bought at the ask
-    opp, _ = price_pair(dead, o, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, F0, NOW, "maker")
+    opp, _ = price_pair(dead, o, [Level(0.87, 2000)], [Level(900.0, 50)], 70000.0, FL, NOW, "maker")
     assert opp.leg_exec["bet"] == "market" and opp.cost_bet / opp.n_contracts == 0.87
 
 
@@ -865,3 +866,49 @@ def test_manual_position_gets_marks_and_private_events(tmp_path):
     marks = storage.get_marks(db, pid)
     assert len(marks) == 1 and marks[0]["spot"] == 54000.0
     assert marks[0]["mtm"] == pytest.approx(storage.get_position(db, pid)["pnl"])
+
+
+def test_hedge_first_option_at_market_bet_waits_safely(tmp_path):
+    """18 of 30 touched paper positions had the bet filled and the option not (-$4,717). Hedge first: the
+    option is bought at market at once, only the bet rests as a limit; a touch before the bet fills pays the
+    option, a bet that never fills ends with the option sold back (a small round-trip loss, never the bet)."""
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, why = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    assert why == "ok" and opp.leg_exec == {"bet": "limit", "opt": "market"}
+    assert opp.cost_option / opp.option_qty == 900.0                    # the ask, not a limit
+    db = storage.connect(tmp_path / "a.db")
+    paper = PaperExecutor(db, capital=1000)
+    paper.open(opp, NOW)
+    plan = json.loads(storage.open_positions(db)[0]["plan"])
+    assert plan["filled"] == {"bet": False, "opt": True}
+
+    class Wait:     # NO ask .87 over the limit, 5 h later: keep waiting (the option protects)
+        contracts, options, spots = [c], [o], {"BTC": 60000.0}
+
+    assert paper.monitor(Wait, FakeVenues([], [], {}, {}), NOW + timedelta(hours=5)) == []
+    assert storage.all_positions(db)[0]["status"] == "pending"
+
+    class Touch:    # YES bid .99: touched, the bet never filled -> the option is sold at its bid
+        contracts = [contract(yes_bid=0.99, yes_ask=1.0)]
+        options, spots = [option(ask=5100, bid=5000)], {"BTC": 55000.0}
+
+    ev = paper.monitor(Touch, FakeVenues([], [], {}, {}), NOW + timedelta(hours=6))
+    row = storage.all_positions(db)[0]
+    assert row["status"] == "touched" and row["pnl"] > 0 and "опціон" in ev[0]
+
+
+def test_hedge_first_unfilled_bet_sells_the_option_after_a_day(tmp_path):
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
+    db = storage.connect(tmp_path / "a.db")
+    paper = PaperExecutor(db, capital=1000)
+    paper.open(opp, NOW)
+
+    class Gone:     # a day later the NO ask is .95: buying it now leaves no profit -> sell the option back
+        contracts, options, spots = [contract(yes_bid=0.04, yes_ask=0.05)], [o], {"BTC": 60000.0}
+
+    paper.monitor(Gone, FakeVenues([], [], {}, {}), NOW + timedelta(hours=25))
+    row = storage.all_positions(db)[0]
+    leg = json.loads(row["plan"])["legs"][1]
+    assert row["status"] == "cancelled"
+    assert -(leg["est_cost_usd"] + leg["est_fee_usd"]) < row["pnl"] < 0   # the spread, not the bet

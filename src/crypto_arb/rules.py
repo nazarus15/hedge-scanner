@@ -89,6 +89,7 @@ def view(d: dict) -> dict:
         "n": d.get("n", d.get("n_contracts")) or 0.0, "q": d.get("q", d.get("option_qty")) or 0.0,
         "rec": d.get("recovery_level"), "buf": d.get("recovery_buffer"),
         "unc": d.get("uncovered_days") or 0.0, "execution": d.get("execution") or "taker",
+        "leg_exec": d.get("leg_exec"),
         "legs": d.get("legs") or [],
     }
 
@@ -358,6 +359,12 @@ def _weekend(now: datetime) -> dict:
 
 
 def _execution(v: dict) -> dict:
+    legs = v.get("leg_exec") or {}
+    if v["execution"] == "maker" and legs.get("opt") == "market" and not v.get("other"):
+        return {"id": "execution", "lvl": "info", "title": "Спершу хедж, потім ставка",
+                "text": "Опціон купується маркетом одразу, ставка чекає лімітом. Поки ставка не виконалась, "
+                        "ризику немає: торкання оплатить опціон. Не виконалась за 24 год — ставку беруть "
+                        "маркетом, якщо план ще в плюсі, інакше опціон продають назад (втрата — лише спред)."}
     if v["execution"] == "maker":
         return {"id": "execution", "lvl": "warn", "title": "Лімітні ордери",
                 "text": "Ноги ставляться лімітами: виконання не гарантоване. Щойно виконалась одна — другу "

@@ -19,7 +19,7 @@ from .pricing import bs_price
 
 TOUCHED_YES_BID = 0.98      # an open contract whose YES bid is this high is treated as touched
 NEAR_BARRIER = 0.02         # notify when spot is within 2 % of the barrier
-PENDING_HOURS = 24.0        # maker: no limit filled by then -> cancel (one filled: other at market)
+PENDING_HOURS = 24.0        # maker: nothing filled by then -> cancel; option only -> bet at market or sell it
 
 
 def void_invalid(db, now: datetime) -> list[str]:
@@ -55,7 +55,7 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         "legs": [dict(leg.__dict__, qty=leg.qty * s, est_cost_usd=leg.est_cost_usd * s,
                       est_fee_usd=leg.est_fee_usd * s) for leg in o.legs],
         "exits": [e.__dict__ for e in o.exits],
-        "execution": o.execution,
+        "execution": o.execution, "leg_exec": o.leg_exec,
         # limit prices: bet $/contract; second leg: option $/coin or the other market's $/contract
         "limits": {"bet": o.cost_bet / o.n_contracts if o.n_contracts else 0.0,
                    "opt": (o.cost_option / o.option_qty) if o.option_qty else
@@ -187,6 +187,8 @@ class PaperExecutor:
                 storage.update_position(self.db, pid, status="touched", pnl=loss,
                                         event="touched with one leg filled", now=now)
                 return f"⚠️ paper {title}: торкнулось, коли виконалась лише одна нога — P&L ${loss:+.2f}"
+            if filled["opt"] and not filled["bet"] and not cross:     # hedge first: only the option is held
+                return self._sell_option(row, p, options, c is not None, now)
             storage.update_position(self.db, pid, status="cancelled", pnl=0.0,
                                     event="cancelled: market moved before the limits filled", now=now)
             return None
@@ -211,6 +213,14 @@ class PaperExecutor:
                 storage.update_position(self.db, pid, status="cancelled", pnl=0.0, now=now,
                                         event=f"cancelled: limits not filled in {PENDING_HOURS:.0f} h")
             return None
+        if filled["opt"] and not filled["bet"] and not cross:
+            # hedge first: holding only the option is safe (a touch pays it), so the bet limit may wait
+            hours = (now - datetime.fromisoformat(row["opened"])).total_seconds() / 3600.0
+            if hours < PENDING_HOURS:
+                return None
+            extra = max((bet_ask or 9.9) - lim["bet"], 0.0) * p["n"]
+            if bet_ask is None or min(p["profit_not_touched"], p["profit_touched"]) - extra <= 0:
+                return self._sell_option(row, p, options, False, now)
         # one leg filled: finish the other at market AT ONCE (legging cost reduces both branches). Waiting for
         # the limit left the bet unhedged: 7 of the first 33 simulated reverse hedges were touched in that gap
         # and lost the whole bet (-$2,586 against a plan of +$90) - far more than the spread the limit saves.
@@ -228,6 +238,27 @@ class PaperExecutor:
         storage.update_position(self.db, pid, status="open", now=now,
                                 event=f"legging: {leg} leg bought at market {ask:.4g}, +${extra:.2f}")
         return f"⚠️ paper {title}: друга нога докуплена маркетом за {ask:.4g}, дорожче на ${extra:.2f}"
+
+    def _sell_option(self, row, p: dict, options: dict, touched: bool, now: datetime) -> str:
+        """Hedge first, the bet never filled: sell the option back at its bid (at a touch, at least its
+        intrinsic value at the barrier). The result is the option's round trip, usually a small loss."""
+        opt, q = p["option"], p["q"]
+        oq = options.get(opt["key"])
+        bid = oq.bid if oq and oq.bid else 0.0
+        lvl = p["contract"]["level"]
+        k = opt["strike"]
+        intrinsic = max(k - lvl, 0.0) if opt["opt_type"] == "put" else max(lvl - k, 0.0)
+        expired = datetime.fromisoformat(opt["expiry"]) <= now
+        px = 0.0 if expired else max(bid, intrinsic if touched else 0.0)
+        leg = p["legs"][1]
+        cost = leg["est_cost_usd"] + leg["est_fee_usd"]
+        fee = option_fee(px, lvl, q, opt["fee_rate"], opt["fee_cap"]) if px else 0.0
+        pnl = q * px - fee - cost
+        status = "touched" if touched else "cancelled"
+        storage.update_position(self.db, row["id"], status=status, pnl=pnl, now=now,
+                                event=f"bet never filled: option sold back at {px:.4g}")
+        return (f"📄 paper #{row['id']} {p['coin']} {p['contract']['title']}: ставка не виконалась — опціон "
+                f"продано назад, P&L ${pnl:+.2f}")
 
     def _state(self, cp: dict, contracts: dict, venues) -> dict:
         c = contracts.get(cp["key"])
@@ -271,9 +302,9 @@ class PaperExecutor:
         touched = st["yes_won"] is True or (not st["closed"] and (st["yes_bid"] or 0) >= TOUCHED_YES_BID)
         if touched:
             value = q * bid
-            if not bid and spot and not expired:   # no quote: intrinsic at the current spot
-                k = opt["strike"]
-                value = q * max(k - spot, 0.0) if opt["opt_type"] == "put" else q * max(spot - k, 0.0)
+            if not bid and not expired:   # no quote: intrinsic at the current spot (the barrier if none)
+                k, at = opt["strike"], spot or p["contract"]["level"]
+                value = q * max(k - at, 0.0) if opt["opt_type"] == "put" else q * max(at - k, 0.0)
             fee = option_fee(value / q if q else 0.0, spot or p["contract"]["level"], q,
                              opt["fee_rate"], opt["fee_cap"])
             pnl = value - fee - cap
