@@ -44,6 +44,7 @@ python -m hedge_scanner dashboard --open                          # локаль
   групи і все одно виграти титул, тоді перекат втрачено, а NO програє — мінус весь бюджет.
 
 ## Крипто: арбітраж предікт ↔ опціони (`python -m crypto_arb`)
+Повна технічна документація: [`docs/CRYPTO_ARB.md`](docs/CRYPTO_ARB.md).
 Окремий сканер стратегії «NO на "ціна торкнеться H" (Polymarket/Kalshi) + пут/кол на Deribit/OKX».
 Сторінка: https://nazarus15.github.io/hedge-scanner/arb/ (оновлення кожні 10 хв, GitHub Actions).
 ```bash
