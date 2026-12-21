@@ -306,6 +306,8 @@ def test_split_message_under_telegram_limit():
     assert len(parts) == 3 and all(len(x) <= 4000 for x in parts)
     assert "\n".join(parts) == text
     assert bot.split_message("y" * 9000) == ["y" * 4000, "y" * 4000, "y" * 1000]
+    # a huge line after short ones: the short ones stay first (they were sent after it)
+    assert bot.split_message("head\n" + "y" * 4500 + "\ntail") == ["head", "y" * 4000, "y" * 500 + "\ntail"]
 
 
 def test_telegram_call_error_never_shows_the_token():

@@ -212,6 +212,9 @@ def split_message(text: str, limit: int = 4000) -> list[str]:
     """Parts of at most `limit` characters, cut between lines (a tag never spans lines in these texts)."""
     parts, cur = [], ""
     for line in text.split("\n"):
+        if len(line) > limit and cur:               # keep the order: what came before goes first
+            parts.append(cur)
+            cur = ""
         while len(line) > limit:                    # one huge line: cut hard
             parts.append(line[:limit])
             line = line[limit:]
