@@ -17,7 +17,7 @@ from html import escape
 
 from . import audit, storage, tracking
 from .alerts import PAGE
-from .channel import KYIV
+from .channel import KYIV, split_message
 
 TRADE = f"{PAGE}trade.html"
 STATS = re.compile(r"^/stats\s+#?(\d+)\s*$")
@@ -274,17 +274,3 @@ def notify(db, tg, events: list[tuple[str | None, str]], now: datetime) -> None:
                 return
         storage.meta_set(db, "report_slot", slot)
 
-
-def split_message(text: str, limit: int = 4000) -> list[str]:
-    """Parts of at most `limit` characters, cut between lines (a tag never spans lines in these texts)."""
-    parts, cur = [], ""
-    for line in text.split("\n"):
-        while len(line) > limit:                    # one huge line: cut hard
-            parts.append(line[:limit])
-            line = line[limit:]
-        if cur and len(cur) + 1 + len(line) > limit:
-            parts.append(cur)
-            cur = line
-        else:
-            cur = f"{cur}\n{line}" if cur else line
-    return [*parts, cur] if cur else parts

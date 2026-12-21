@@ -203,10 +203,26 @@ class Telegram:
         if not self.token or not self.channel:
             print(f"[channel] {text}")
             return False
-        self.call("sendMessage", chat_id=self.channel, text=text, parse_mode="HTML",
-                  disable_web_page_preview=True)
-        time.sleep(1.0)        # channels: stay far below 20 messages per minute
+        for part in split_message(text):     # Telegram refuses a message over 4,096 characters whole
+            self.call("sendMessage", chat_id=self.channel, text=part, parse_mode="HTML",
+                      disable_web_page_preview=True)
+            time.sleep(1.0)        # channels: stay far below 20 messages per minute
         return True
+
+
+def split_message(text: str, limit: int = 4000) -> list[str]:
+    """Parts of at most `limit` characters, cut between lines (a tag never spans lines in these texts)."""
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:                    # one huge line: cut hard
+            parts.append(line[:limit])
+            line = line[limit:]
+        if cur and len(cur) + 1 + len(line) > limit:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    return [*parts, cur] if cur else parts
 
 
 class Outbox(Telegram):
@@ -221,7 +237,7 @@ class Outbox(Telegram):
         if not self.token or not self.channel:
             print(f"[channel] {text}")
             return False
-        self.messages.append(text)
+        self.messages.extend(split_message(text))
         return True
 
     def write(self, path: str) -> None:
