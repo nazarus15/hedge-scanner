@@ -231,7 +231,7 @@ function findPos(ref){return[...D.positions,...(D.others||[])].find(p=>String(p.
 const KIND={enter:'зайти',amount:'змінити суму',prices:'ціни входу',reduce:'закрити частково',close:'закрити',note:'нотатка'};
 // ---- GitHub: actions.json on the owner branch ----
 const API=`https://api.github.com/repos/${D.repo}/contents/actions.json`;
-const b64e=s=>btoa(String.fromCharCode(...new TextEncoder().encode(s))),b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
+const b64e=s=>{const u=new TextEncoder().encode(s);let b='';for(let i=0;i<u.length;i+=32768)b+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(b)},b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
 async function gh(method,url,body){const r=await fetch(url,{method,headers:{Authorization:'Bearer '+LS[TOK],Accept:'application/vnd.github+json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});return r}
 async function readActions(){const r=await gh('GET',API+'?ref='+D.branch+'&t='+Date.now());if(r.status===404)return{list:[],sha:undefined};
 if(!r.ok)throw new Error('GitHub '+r.status+(r.status===401?': токен недійсний':r.status===403?': токену бракує прав Contents':''));const j=await r.json();return{list:JSON.parse(b64d(j.content)||'[]'),sha:j.sha}}
