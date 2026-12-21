@@ -996,3 +996,28 @@ def test_kalshi_status_reads_cents_and_dollars():
     assert kalshi.parse_status({"status": "active", "yes_bid": 99})["yes_bid"] == 0.99
     st = kalshi.parse_status({"status": "finalized", "result": "no"})
     assert st["closed"] and st["yes_won"] is False and st["yes_bid"] is None
+
+
+def test_pending_market_gone_from_the_scan_is_not_a_touch(tmp_path):
+    """#88, #91: a bet-only pending position whose market left the scan was booked as touched (-$248,
+    -$121); the price never reached the level and the NO paid. Now the venue is asked."""
+    c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
+    opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, FL, NOW, "maker")
+    db = storage.connect(tmp_path / "a.db")
+    paper = PaperExecutor(db, capital=1000)
+    pid = paper.open(opp, NOW)
+    p = json.loads(storage.get_position(db, pid)["plan"])
+    p["filled"] = {"bet": True, "opt": False}                    # the old two-limit mode: bet only
+    storage.update_plan(db, pid, p)
+
+    class Gone:
+        contracts, options, spots = [], [o], {"BTC": 60000.0}
+
+    open_ = FakeVenues([], [], {}, {}, {c.market_id: {"closed": False, "yes_won": None, "yes_bid": 0.1}})
+    assert paper.monitor(Gone, open_, NOW + timedelta(hours=1)) == []
+    assert storage.get_position(db, pid)["status"] == "pending"          # not settled: wait
+    no = FakeVenues([], [], {}, {}, {c.market_id: {"closed": True, "yes_won": False, "yes_bid": None}})
+    paper.monitor(Gone, no, NOW + timedelta(hours=2))
+    row = storage.get_position(db, pid)
+    bet = p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"]
+    assert row["status"] == "not_touched" and row["pnl"] == pytest.approx(p["n"] - bet)

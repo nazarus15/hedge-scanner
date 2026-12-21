@@ -198,15 +198,29 @@ class PaperExecutor:
         cross = "other" in p          # cross_venue and ladder: two prediction markets
         c = contracts.get(p["contract"]["key"])
         if c is None or (c.yes_bid or 0) >= TOUCHED_YES_BID:      # resolved or touched while pending
+            touched, settled_no = c is not None, False
+            if c is None:
+                # gone from the scan is NOT a touch by itself (#88, #91 were booked as touched losses; the
+                # price never reached the level): ask the venue, on the settlement schedule
+                due, late = self._status_due(row, p, now)
+                if not due:
+                    return late
+                st = self._state(p["contract"], contracts, venues)
+                touched = st["yes_won"] is True or \
+                    (not st["closed"] and (st["yes_bid"] or 0) >= TOUCHED_YES_BID)
+                settled_no = st["closed"] and st["yes_won"] is False
+                if not (touched or settled_no):
+                    return None
             if filled["bet"] and not filled["opt"]:
-                loss = -(p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"])
-                storage.update_position(self.db, pid, status="touched", pnl=loss,
-                                        event="touched with one leg filled", now=now)
-                return f"⚠️ paper {title}: торкнулось, коли виконалась лише одна нога — P&L ${loss:+.2f}"
+                bet = p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"]
+                wins = touched if cross else settled_no      # cross: the bet leg is YES; reverse hedge: NO
+                pnl = (p["n"] if wins else 0.0) - bet
+                status = "closed" if cross else ("touched" if touched else "not_touched")
+                storage.update_position(self.db, pid, status=status, pnl=pnl, now=now,
+                                        event=f"{'touched' if touched else 'resolved'} with one leg filled")
+                what = "торкнулось" if touched else "розраховано"
+                return f"⚠️ paper {title}: {what}, коли виконалась лише одна нога — P&L ${pnl:+.2f}"
             if filled["opt"] and not filled["bet"] and not cross:     # hedge first: only the option is held
-                # gone from the scan: a one-touch market usually leaves when touched - ask the venue
-                touched = c is not None or \
-                    self._state(p["contract"], contracts, venues).get("yes_won") is True
                 return self._sell_option(row, p, options, touched, now)
             storage.update_position(self.db, pid, status="cancelled", pnl=0.0,
                                     event="cancelled: market moved before the limits filled", now=now)
