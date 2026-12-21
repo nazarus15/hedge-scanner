@@ -361,3 +361,51 @@ def test_navigation_is_shared_by_all_pages(tmp_path):
     assert "<b class=cnt>1</b>" in pages["deals"]                         # the deals count
     assert "id=sec-hedge" in pages["deals"] and "href='#sec-hedge'" in pages["deals"]
     assert "href='#sec-open'" in pages["sim"]
+
+
+TOUCH = {"high": 70000.0, "low": 54000.0, "touch_ts": NOW + timedelta(days=28), "touch_px": 54900.0,
+         "source": "OKX BTC-USDT"}
+
+
+def test_verify_late_touch_after_option_expiry_counts_its_settlement(tmp_path):
+    """#188, #189: the market left the scan, the touch was booked after the option had expired, at a 0
+    bid. The option paid its settlement value: the checked P&L counts it (an older final check is redone)."""
+    db = storage.connect(tmp_path / "v.db")
+    row, plan = _closed(db, "touched", None)                 # option expires day 29, booked day 30
+    storage.update_position(db, row["id"], pnl=-plan["capital"])
+    storage.set_verify(db, row["id"], {"ts": storage.iso(NOW), "final": True, "verdict": "✅"})  # version 1
+    src = Src({plan["contract"]["market_id"]: {"closed": True, "yes_won": True}}, TOUCH, 54000.0)
+    log = verify.run(db, src, NOW + timedelta(days=31))
+    assert log
+    r = storage.get_position(db, row["id"])
+    assert r["pnl"] == pytest.approx(plan["q"] * (65000 - 54000) - plan["capital"])
+    assert json.loads(r["verify"])["ver"] == verify.VERSION
+
+
+def test_verify_option_never_bought_is_not_paid(tmp_path):
+    """One leg filled (the bet only): no option was held, so none pays at expiry."""
+    db = storage.connect(tmp_path / "v.db")
+    row, plan = _closed(db, "not_touched", None)
+    plan["filled"] = {"bet": True, "opt": False}
+    bet = plan["legs"][0]["est_cost_usd"] + plan["legs"][0]["est_fee_usd"]
+    storage.update_plan(db, row["id"], plan)
+    storage.update_position(db, row["id"], pnl=plan["n"] - bet)
+    row = storage.get_position(db, row["id"])
+    src = Src({plan["contract"]["market_id"]: {"closed": True, "yes_won": False}}, NO_TOUCH, 60000.0)
+    v = verify.verify(row, plan, src, NOW + timedelta(days=31))
+    assert v["pnl_check"] == pytest.approx(plan["n"] - bet)
+
+
+def test_verify_again_gives_the_same_pnl(tmp_path):
+    """A false touch adds $1 x n once: checking again starts from the screener's own P&L, not from the
+    corrected one (a re-check of #88, #196 would have added it a second time)."""
+    db = storage.connect(tmp_path / "v.db")
+    row, plan = _closed(db, "touched", -300.0)
+    src = Src({plan["contract"]["market_id"]: {"closed": True, "yes_won": False}}, NO_TOUCH, 60000.0)
+    verify.run(db, src, NOW + timedelta(days=31))
+    first = storage.get_position(db, row["id"])["pnl"]
+    assert first == pytest.approx(-300.0 + plan["n"])
+    v = json.loads(storage.get_position(db, row["id"])["verify"])
+    storage.set_verify(db, row["id"], v | {"ver": 1})              # an older version: checked again
+    verify.run(db, src, NOW + timedelta(days=32))
+    assert storage.get_position(db, row["id"])["pnl"] == pytest.approx(first)

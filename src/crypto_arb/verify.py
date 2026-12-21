@@ -20,6 +20,7 @@ RECHECK_MIN = 30          # a non-final check is repeated at most this often
 KEEP_DAYS = 30            # positions closed earlier are not checked any more
 EDGE = 0.002              # extreme within 0.2 % of the level: venues may disagree, it is not an error
 DONE = ("touched", "not_touched", "closed")
+VERSION = 2               # an older final check is made again (2: expired option at a late touch)
 
 
 def _t(x) -> datetime | None:
@@ -63,8 +64,12 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
     manual = (row["source"] if "source" in row.keys() else "auto") == "manual"
     closed_at = _t(row["closed"]) or now
     notes, lines = [], []
-    out = {"ts": storage.iso(now), "final": False, "strategy": strategy, "level": level,
-           "pnl_engine": row["pnl"], "pnl_check": None, "plan_min": plan.get("min_profit")}
+    # the screener's own P&L, before any check replaced it: a check is made from it, so a repeated check
+    # gives the same result (it added $1 x n to an already corrected P&L once more)
+    prev = json.loads(row["verify"] or "null") if "verify" in row.keys() else None
+    eng0 = prev["pnl_engine"] if prev and prev.get("pnl_engine") is not None else row["pnl"]
+    out = {"ts": storage.iso(now), "ver": VERSION, "final": False, "strategy": strategy, "level": level,
+           "pnl_engine": eng0, "pnl_check": None, "plan_min": plan.get("min_profit")}
 
     st = src.status(c["venue"], c["market_id"])
     won = st.get("yes_won") if st.get("closed") else None
@@ -138,7 +143,7 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
             final = final or now - _t(opt["expiry"]) > timedelta(days=2)
             lines.append(f"Ставка {side}: біржа {'Yes' if won else 'No'} → ${bet:,.2f}.")
     elif strategy == "mirror_hedge":
-        eng = row["pnl"] or 0.0
+        eng = eng0 or 0.0
         if won is not None:
             if row["status"] == "touched":
                 chk, final = (eng, True) if won else (eng - n, True)
@@ -158,7 +163,7 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
                     lines.append(f"Проданий опціон на експірації: −${short:,.2f}.")
                 final = settle is not None or not exp_before
     elif strategy == "futures_hedge":
-        eng = row["pnl"] or 0.0
+        eng = eng0 or 0.0
         if won is not None:
             final = True
             if row["status"] == "touched":
@@ -186,16 +191,24 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
             elif not won and won2:
                 notes.append("Обидві ноги програли: дотик зарахований лише там, де стоїть NO.")
     elif won is not None:
-        eng = row["pnl"] or 0.0
+        eng = eng0 or 0.0
+        held = (plan.get("filled") or {}).get("opt", True)
         if won:
             chk = eng if row["status"] == "touched" else eng - n
+            if exp_before and held and settle is not None:
+                # the option expired before the screener booked the touch (the market left the scan and
+                # settled late): it paid its settlement value, not the 0 bid of an expired instrument
+                # (#188, #189: booked -$402 / -$459 as "option sold at 0.00")
+                chk = out["option"]["payoff"] - cap
+                notes.append("Опціон експірувався раніше, ніж скринер зафіксував дотик: рахується його "
+                             "виплата на експірації.")
             final = True
         else:
             if row["status"] == "touched":
                 chk = eng + n
                 notes.append("Скринер вважав ринок торкнутим (YES bid ≥ 0,98), але біржа розрахувала No: NO "
                              "заплатило $1 — P&L більший.")
-            elif exp_before and settle is not None:
+            elif exp_before and held and settle is not None:
                 chk = n + out["option"]["payoff"] - cap
             else:
                 chk = eng
@@ -207,7 +220,7 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
     else:
         out["pnl_check"] = chk
         if chk is not None:
-            eng = row["pnl"] or 0.0
+            eng = eng0 or 0.0
             lines.append(f"P&L скринера ${eng:+,.2f}; за фактами ${chk:+,.2f}"
                          + (f" (план мін. ${plan['min_profit']:+,.2f})." if plan.get("min_profit") is not None
                             else "."))
@@ -228,7 +241,7 @@ def due(row, now: datetime) -> bool:
     if closed and now - closed > timedelta(days=KEEP_DAYS):
         return False
     v = json.loads(row["verify"] or "null") if "verify" in row.keys() else None
-    if not v:
+    if not v or v.get("ver", 1) < VERSION:
         return True
     return not v.get("final") and now - _t(v["ts"]) >= timedelta(minutes=RECHECK_MIN)
 
