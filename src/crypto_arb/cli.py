@@ -45,7 +45,8 @@ def cmd_scan(a) -> int:
         write_contracts(a.contracts_out, res.contracts, res.spots, now)
     print(f"contracts {res.stats.get('contracts')} options {res.stats.get('options')} "
           f"hedges {len(res.opportunities)} cross {len(res.cross)} digital {len(res.digital)} "
-          f"ladder {len(res.ladder)} mirror {len(res.mirror)} near {len(res.rejected)} "
+          f"ladder {len(res.ladder)} mirror {len(res.mirror)} futures {len(res.futures)} "
+          f"near {len(res.rejected)} "
           f"api calls {venues.http.calls}")
     for v, h in res.health.items():
         if not h["ok"]:
@@ -74,6 +75,8 @@ def cmd_scan(a) -> int:
         print(f"sim: opened {len(opened)} (deals ending within {cfg.sim_max_days:g} days)")
         mirrors = sim.open_all(db, res.mirror, now, cfg.mirror_max_days, cfg.sim_capital)
         print(f"sim: mirror opened {len(mirrors)} (risky, ending within {cfg.mirror_max_days:g} days)")
+        fut = sim.open_risky(db, res.futures, now, cfg.futures_max_days)
+        print(f"sim: futures hedge opened {len(fut)} (no arbitrage: YES + perpetual)")
     tg = None
     if a.notify or a.channel:
         from . import bot, channel

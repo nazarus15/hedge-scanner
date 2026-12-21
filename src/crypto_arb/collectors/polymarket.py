@@ -94,15 +94,84 @@ def parse_event(ev: dict, coin: str, family: str) -> list[Contract]:
     return out
 
 
+FIRST_MULT = 2.0      # a "which first" side pays 1 (own level first), 0.5 (neither by the deadline) or 0
+
+
+def first_slug(slug: str, name: str) -> bool:
+    """'will-ethereum-hit-1k-or-3k-first' (optionally with a numeric suffix)."""
+    return bool(re.fullmatch(rf"will-{name}-hit-[0-9a-z.]+-or-[0-9a-z.]+-first(?:-\d+)?", slug))
+
+
+def _money(label: str) -> float | None:
+    m = re.fullmatch(r"\s*\$?([\d,]+(?:\.\d+)?)\s*([kKmM]?)\s*", label or "")
+    if not m:
+        return None
+    return float(m.group(1).replace(",", "")) * {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1.0)
+
+
+def parse_first(ev: dict, coin: str, books: dict | None = None) -> list[Contract]:
+    """"Will <coin> hit $L or $H first?" -> two synthetic one-touch contracts.
+
+    The side H pays 1 if H is reached first, 0.5 if neither level is reached by the deadline, 0 if L is
+    reached first. So FIRST_MULT = 2 shares of H pay at least what one NO on "touch L by the deadline" pays
+    in every case (2 if H first, 1 if neither, 0 if L first; NO pays 1, 1, 0): a synthetic NO on touch L
+    priced 2 x the H ask. Symmetrically 2 shares of L are a synthetic NO on touch H.
+    `books`: {token: (best_bid, best_ask)}; else the market's own bestBid/bestAsk (side 0) are used."""
+    out = []
+    url = f"https://polymarket.com/event/{ev['slug']}"
+    for m in ev.get("markets") or []:
+        if m.get("closed") or not m.get("active", True) or m.get("acceptingOrders") is False:
+            continue
+        outcomes = json.loads(m.get("outcomes") or "[]")
+        tokens = json.loads(m.get("clobTokenIds") or "[]")
+        levels = [_money(x) for x in outcomes]
+        if len(outcomes) != 2 or len(tokens) != 2 or None in levels or levels[0] == levels[1]:
+            continue
+        end = iso(m.get("endDate") or ev.get("endDate"))
+        start = iso(m.get("startDate") or ev.get("startDate"))
+        if not end:
+            continue
+        bb, ba = fnum(m.get("bestBid")), fnum(m.get("bestAsk"))
+        quotes = {0: (bb, ba), 1: ((1.0 - ba) if ba else None, (1.0 - bb) if bb else None)}
+        for side in (0, 1):
+            other = 1 - side
+            bid, ask = (books or {}).get(tokens[side], quotes[side])
+            touch_up = levels[other] > levels[side]
+            # buying `side` = synthetic NO on touching the other level: YES of the synthetic = 1 - 2 x price
+            yes_bid = round(1.0 - FIRST_MULT * ask, 6) if ask else None
+            yes_ask = round(1.0 - FIRST_MULT * bid, 6) if bid else None
+            if yes_bid is not None and yes_bid < 0:
+                yes_bid = None                     # the side costs more than 0.5: no synthetic NO below $1
+            if yes_ask is not None and yes_ask < 0:
+                yes_ask = None
+            out.append(Contract(
+                venue="polymarket", coin=coin, kind=TOUCH_UP if touch_up else TOUCH_DOWN, level=levels[other],
+                window_start=start or end, window_end=end, source=SRC_BINANCE_1M,
+                market_id=f"{m.get('conditionId') or m.get('id')}#{side}",
+                title=f"{m.get('question', '')} → синтетичний NO на "
+                      f"{'↑' if touch_up else '↓'}{outcomes[other]}: "
+                      f"{FIRST_MULT:g} частки «{outcomes[side]}» за кожен",
+                url=url, yes_bid=yes_bid, yes_ask=yes_ask, no_token=tokens[side], family="first",
+                liquidity=fnum(m.get("liquidityNum")), volume_24h_usd=fnum(m.get("volume24hr")),
+                tick=float(m.get("orderPriceMinTickSize") or 0.01) * FIRST_MULT,
+                rules=(m.get("description") or ev.get("description") or "")[:2000],
+                mult=FIRST_MULT, outcome=outcomes[side]))
+    return out
+
+
 def discover(http: Http, coin: str, name: str) -> list[Contract]:
     """All open one-touch contracts of a coin, found through the public search."""
     stubs = []
-    for q in (f"what price will {name} hit", f"when will {name} hit"):
+    for q in (f"what price will {name} hit", f"when will {name} hit", f"will {name} hit first"):
         d = http.get(f"{GAMMA}/public-search",
                      params={"q": q, "events_status": "active", "limit_per_type": 50})
         stubs += [s for s in d.get("events") or [] if s.get("slug") not in {x.get("slug") for x in stubs}]
     out = []
     for stub in stubs:
+        if first_slug(stub.get("slug", ""), name):
+            for ev in http.get(f"{GAMMA}/events", params={"slug": stub["slug"]}) or []:
+                out += parse_first(ev, coin)
+            continue
         fam = family_of(stub.get("slug", ""), name)
         if not fam:
             continue
@@ -120,14 +189,16 @@ def no_asks(http: Http, c: Contract) -> list[Level]:
     return parse_book_asks(book)
 
 
-def parse_book_asks(book: dict) -> list[Level]:
-    lv = [Level(float(a["price"]), float(a["size"])) for a in book.get("asks") or []]
+def parse_book_asks(book: dict, mult: float = 1.0) -> list[Level]:
+    """Asks of the token; a synthetic contract of `mult` shares costs mult x the price, size / mult."""
+    lv = [Level(round(float(a["price"]) * mult, 6), float(a["size"]) / mult) for a in book.get("asks") or []]
     return sorted(lv, key=lambda x: x.price)
 
 
-def parse_book_yes_asks(book: dict) -> list[Level]:
+def parse_book_yes_asks(book: dict, mult: float = 1.0) -> list[Level]:
     """YES asks from the NO token's bids: buying YES at 1 - b equals selling NO at b (complementary book)."""
-    lv = [Level(round(1.0 - float(b["price"]), 6), float(b["size"])) for b in book.get("bids") or []]
+    lv = [Level(round(1.0 - float(b["price"]) * mult, 6), float(b["size"]) / mult)
+          for b in book.get("bids") or [] if float(b["price"]) * mult < 1.0]
     return sorted(lv, key=lambda x: x.price)
 
 
@@ -136,13 +207,27 @@ def book(http: Http, c: Contract) -> tuple[list[Level], list[Level]]:
     if not c.no_token:
         return [], []
     b = http.get(f"{CLOB}/book", params={"token_id": c.no_token})
-    return parse_book_asks(b), parse_book_yes_asks(b)
+    return parse_book_asks(b, c.mult), parse_book_yes_asks(b, c.mult)
 
 
 def status(http: Http, condition_id: str) -> dict:
-    """{'closed', 'yes_won', 'yes_bid'} of one market (paper monitor)."""
-    ms = http.get(f"{GAMMA}/markets", params={"condition_ids": condition_id})
-    return parse_status(ms[0] if ms else {})
+    """{'closed', 'yes_won', 'yes_bid'} of one market (paper monitor). 'cid#side': a "which first" side."""
+    cid, _, side = condition_id.partition("#")
+    ms = http.get(f"{GAMMA}/markets", params={"condition_ids": cid})
+    m = ms[0] if ms else {}
+    return parse_first_status(m, int(side)) if side else parse_status(m)
+
+
+def parse_first_status(m: dict, side: int) -> dict:
+    """Synthetic NO on the other level: its YES 'won' only if the other level was reached first."""
+    yes_won = None
+    if m.get("closed"):
+        try:
+            prices = [float(x) for x in json.loads(m.get("outcomePrices") or "[]")]
+            yes_won = prices[1 - side] >= 0.99
+        except (ValueError, IndexError):
+            pass
+    return {"closed": bool(m.get("closed")), "yes_won": yes_won, "yes_bid": None}
 
 
 def parse_status(m: dict) -> dict:

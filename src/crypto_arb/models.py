@@ -46,6 +46,9 @@ class Contract:
     volume_24h_usd: float | None = None   # traded in the last 24 h, USD (Kalshi: contracts x mid price)
     tick: float = 0.01                 # price step of a limit order ($ per contract)
     rules: str = ""                    # the venue's resolution text (kept out of stored opportunities)
+    # "which first" markets (family "first"): one synthetic NO = `mult` shares of the outcome `outcome`
+    mult: float = 1.0
+    outcome: str = ""
 
     @property
     def no_ask(self) -> float | None:

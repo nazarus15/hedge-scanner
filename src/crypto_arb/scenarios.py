@@ -10,6 +10,9 @@ branches (pricing.branches, cross.price_cross, r2.price) re-read from the record
                  source only pays both legs (safe direction: 2n - capital) or neither (-capital).
   ladder         A (easier) and B on one venue: neither or both touched -> one leg pays (n - capital); only
                  A touched -> both pay (2n - capital).
+  futures_hedge  YES + perp toward the barrier (futhedge.py), NOT an arbitrage: touched -> B ~ 0; the price
+                 runs away to RR 1.0 -> the perp has paid for the bet, the bet is sold (>= 0, up to n - cost);
+                 nothing moves -> A = -(bet cost + fees).
   digital_spread NO + call spread (YES + put spread): beyond X the spread pays q*w >= n; on the bet's side of
                  the strikes the bet pays n; between X and the short strike both pay (n + q*w - capital).
 """
@@ -66,6 +69,20 @@ def of(d: dict) -> list[dict]:
             chance = f" (шанс {pr:.1%})" if pr else ""
             out.append(_row("❌", f"Торкнулось після експірації опціону {_date(opt.get('expiry'))}{chance}",
                             -cap, f"останні {unc:.1f} дн ставка без покриття"))
+        return out
+    if st == "futures_hedge":
+        rr = d.get("recovery_level")
+        perp = next((lg for lg in d.get("legs") or [] if lg.get("outcome") == "perp"), {})
+        side = "лонг" if perp.get("side") == "buy" else "шорт"
+        cost = -a
+        out = [_row("✅", f"Торкнулось {arrow}{lvl} до {end}", b,
+                    f"YES платить ${n:,.2f}, {side} ф'ючерса закривається зі збитком — разом ≈ 0")]
+        if rr:
+            out.append(_row("💰", f"Ціна пішла від рівня до {_lvl(rr)} (RR 1.0)", 0.0,
+                            "ф'ючерс окупив ставку: його закрито, ставку продано за bid — плюс її залишок",
+                            hi=n - cost))
+        out.append(_row("❌", f"Ціна стоїть, дедлайн {end} без торкання", a,
+                        f"ставка згоряє: −${cost:,.2f}, ф'ючерс ≈ 0; плюс фандинг за час угоди"))
         return out
     if st == "mirror_hedge":
         opt = d.get("option") or {}

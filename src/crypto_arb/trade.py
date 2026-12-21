@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 REPO = "nazarus15/hedge-scanner"
 BRANCH = "owner"
 NAMES = {"reverse_hedge": "Зворотний хедж", "cross_venue": "Між майданчиками", "ladder": "Драбина рівнів",
-         "digital_spread": "Ставка проти спреду", "mirror_hedge": "Дзеркальний хедж ⚠️"}
+         "digital_spread": "Ставка проти спреду", "mirror_hedge": "Дзеркальний хедж ⚠️",
+         "futures_hedge": "Ставка + ф'ючерс ⚠️"}
 VENUE = {"polymarket": "Polymarket", "kalshi": "Kalshi", "deribit": "Deribit", "okx": "OKX", "bybit": "Bybit",
          "binance": "Binance"}
 
@@ -308,7 +309,7 @@ h+=`<div class=grid><div><div class=panel><h3>Оцінка закриття, $</
 <h3 style="margin-top:16px">Ордери (твій обсяг)</h3>${legsTable(p.orders)}</div>
 <div class=panel><h3>Сценарії до кінця</h3>${p.branches.map(b=>`<div class=prev><div class=r><span>${esc(b[0])}</span><b class=${cls(b[1])}>${usd(b[1])}</b></div></div>`).join('')}</div>
 <div class=panel><h3>Історія</h3><ul class=tl>${[...p.events].reverse().map(e=>`<li><span class=t>${dt(e.ts)}</span>${esc(e.event)}</li>`).join('')||'<li class=dim2>Подій ще немає.</li>'}</ul></div></div>
-<div>${manage(p)}</div></div>`;setTimeout(()=>{window._p=p;tab(window._tab||'reduce')},0);return h}
+<div>${manage(p)}</div></div>`;setTimeout(()=>{window._p=p;if(!p.source)tab(window._tab||'reduce')},0);return h}
 function manage(p){if(p.source)return`<div class=panel><h3>${p.source==='sim'?'Симуляція':'Автотрекінг сканера'}</h3><p class=muted>Це позиція сканера, не твоя: ${p.live?'вона веде себе сама':'результат '+`<b class=${cls(p.value)}>${usd(p.value)}</b>`}. Керувати нічим.</p><p><a href="sim.html">← до симуляції</a></p></div>`;
 if(!p.live)return`<div class=panel><h3>Керування</h3><p class=muted>Позиція закрита: ${esc(p.status_ua)}, результат <b class=${cls(p.value)}>${usd(p.value)}</b>.</p></div>`;
 return`<div class=panel><h3>Керування</h3><div class=tabs>${[['reduce','Закрити частину'],['close','Закрити все'],['amount','Сума'],['prices','Ціни входу'],['note','Нотатка']].map(t=>`<button id=t_${t[0]} onclick="tab('${t[0]}')">${t[1]}</button>`).join('')}</div><div id=tb></div></div>

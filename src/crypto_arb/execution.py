@@ -68,6 +68,12 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
         # per coin: the bid it was sold at, the worst buyback modelled at the touch; margin scales with q
         p["mirror"] = {"bid": o.premium / o.option_qty if o.option_qty else 0.0, "buyback": o.buyback,
                        "margin": o.margin * s, "iv": o.option_iv}
+    if o.strategy == "futures_hedge":
+        lg = o.legs[1]
+        p["limits"]["opt"] = lg.limit_price          # the perp's entry price, not margin per coin
+        p["perp"] = {"venue": lg.venue, "inst": lg.instrument, "entry": lg.limit_price,
+                     "side": "long" if lg.side == "buy" else "short", "fee": lg.est_fee_usd * s,
+                     "rr": o.recovery_level, "funding": 0.0, "bet_vol": o.bet_vol, "iv": o.option_iv}
     if o.option:
         p["option"] = {"venue": o.option.venue, "instrument": o.option.instrument, "key": o.option.key,
                        "opt_type": o.option.opt_type, "strike": o.option.strike,
@@ -154,7 +160,7 @@ class PaperExecutor:
                 ev = None
                 storage.update_position(self.db, row["id"], event=f"monitor error: {e}"[:200], now=now)
             manual = (row["source"] if "source" in row.keys() else "auto") == "manual"
-            if not ev and self.early_close and row["source"] == "sim":
+            if not ev and self.early_close and row["source"] == "sim" and p["strategy"] != "futures_hedge":
                 ev = self._early(row, p, now)
             if manual or row["source"] == "sim":       # one mark per scan: the audit reads the path
                 now_row = storage.get_position(self.db, row["id"])
@@ -239,6 +245,8 @@ class PaperExecutor:
             return self._digital(row, p, st, options, spot, now)
         if p["strategy"] == "mirror_hedge":
             return self._mirror(row, p, st, options, spot, now)
+        if p["strategy"] == "futures_hedge":
+            return self._futures(row, p, st, venues, spot, now)
 
         if "other" in p:              # cross_venue and ladder: YES on one market + NO on another
             if not st["closed"] or st["yes_won"] is None:
@@ -316,6 +324,47 @@ class PaperExecutor:
                                 event=f"early close: ${now_val:.2f} now vs plan ${plan:.2f}")
         return (f"📄 sim #{row['id']} {p['coin']} {p['contract']['title']}: закрито достроково — "
                 f"${now_val:+.2f} зараз проти плану ${plan:+.2f}")
+
+    def _futures(self, row, p: dict, st: dict, venues, spot, now: datetime) -> str | None:
+        """YES + perpetual (futhedge.py): funding charged every scan; closed on the touch (the bet pays), at
+        the deadline (the bet is lost) or at RR 1.0 (the perp has paid for the bet: perp closed, bet sold)."""
+        pid, n, q, f = row["id"], p["n"], p["q"], p["perp"]
+        title = f"#{pid} {p['coin']} {p['contract']['title']}"
+        perp = venues.perp(p["coin"]) if hasattr(venues, "perp") else None
+        px = (perp or {}).get("price") or spot
+        if not px:
+            return None
+        d = 1.0 if f["side"] == "long" else -1.0
+        last = datetime.fromisoformat(f.get("ts") or row["opened"])
+        hours = max((now - last).total_seconds() / 3600.0, 0.0)
+        f["funding"] = f.get("funding", 0.0) + d * q * px * (perp or {}).get("funding", 0.0) * hours / 8.0
+        f["ts"] = storage.iso(now)
+        storage.update_plan(self.db, pid, p)
+        fut = d * q * (px - f["entry"])
+        yes = p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"]
+        base = fut - f["funding"] - 2.0 * f["fee"] - yes
+        self._px = {"bet": st.get("yes_bid"), "opt": px}
+        touched = st["yes_won"] is True or (not st["closed"] and (st.get("yes_bid") or 0) >= TOUCHED_YES_BID)
+        if touched:
+            pnl = n + base
+            storage.update_position(self.db, pid, status="touched", pnl=pnl, now=now,
+                                    event=f"touched: bet paid, perp closed at {px:g}")
+            return (f"📄 sim {title}: ТОРКНУЛОСЬ — ставка заплатила, ф'ючерс закрито по {px:g}, "
+                    f"P&L ${pnl:+.2f}")
+        if st["closed"] and st["yes_won"] is False:
+            storage.update_position(self.db, pid, status="not_touched", pnl=base, now=now,
+                                    event=f"resolved NO: perp closed at {px:g}")
+            return (f"📄 sim {title}: не торкнулось — ставка згоріла, ф'ючерс закрито по {px:g}, "
+                    f"P&L ${base:+.2f}")
+        yb = st.get("yes_bid") or 0.0
+        mtm = n * yb + base
+        if fut - f["funding"] >= yes:                   # RR 1.0: the perp has paid for the bet
+            storage.update_position(self.db, pid, status="early", pnl=mtm, now=now,
+                                    event=f"RR 1.0: perp closed at {px:g}, bet sold at {yb:.3f}")
+            return (f"📄 sim {title}: RR 1.0 — ф'ючерс закрито по {px:g}, ставку продано по {yb:.3f}, "
+                    f"P&L ${mtm:+.2f}")
+        storage.update_position(self.db, pid, mtm=mtm, now=now)
+        return None
 
     def _mirror(self, row, p: dict, st: dict, options: dict, spot, now: datetime) -> str | None:
         """YES + sold option: touched -> buy the option back at the ask of this scan; the option expired

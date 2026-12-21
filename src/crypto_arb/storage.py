@@ -76,13 +76,13 @@ def save_run(db: sqlite3.Connection, res) -> int:
         for r in db.execute(q, (prev["id"],)):
             since[r["key"]] = json.loads(r["data"]).get("since") or prev["ts"]
     for o in (res.opportunities + res.cross + getattr(res, "digital", []) + getattr(res, "ladder", [])
-              + getattr(res, "mirror", [])):
+              + getattr(res, "mirror", []) + getattr(res, "futures", [])):
         o.since = since.get(o.key) or iso(res.started)
     cur = db.execute("INSERT INTO runs(ts, stats, health, spots) VALUES (?,?,?,?)",
                      (iso(res.started), dumps(res.stats), dumps(res.health), dumps(res.spots)))
     run_id = cur.lastrowid
     good = (res.opportunities + res.cross + getattr(res, "digital", []) + getattr(res, "ladder", [])
-            + getattr(res, "mirror", []))
+            + getattr(res, "mirror", []) + getattr(res, "futures", []))
     rows = [(o, 1) for o in good] + [(o, 0) for o in res.rejected]
     for o, passed in rows:
         db.execute("INSERT OR REPLACE INTO opportunities VALUES (?,?,?,?,?,?,?,?,?)",
@@ -170,7 +170,8 @@ def lifetimes(db: sqlite3.Connection, days: float = 3.0) -> dict:
         return {"n": 0}
     pos = {rid: i for i, (rid, _) in enumerate(runs)}
     seen: dict[str, list[int]] = {}
-    q = ("SELECT run_id, key FROM opportunities WHERE passed = 1 AND strategy != 'mirror_hedge' "
+    q = ("SELECT run_id, key FROM opportunities WHERE passed = 1 "
+         "AND strategy NOT IN ('mirror_hedge', 'futures_hedge') "
          "AND run_id >= ?")
     for r in db.execute(q, (runs[0][0],)):
         if r["run_id"] in pos:
@@ -199,7 +200,8 @@ def history(db: sqlite3.Connection, days: float = 7.0) -> list[sqlite3.Row]:
     cutoff = iso(datetime.now(UTC) - timedelta(days=days))
     return db.execute(
         "SELECT r.ts, r.stats, SUM(o.passed) AS n, MAX(CASE WHEN o.passed=1 THEN o.apr END) AS best "
-        "FROM runs r LEFT JOIN opportunities o ON o.run_id = r.id AND o.strategy != 'mirror_hedge' "
+        "FROM runs r LEFT JOIN opportunities o ON o.run_id = r.id "
+        "AND o.strategy NOT IN ('mirror_hedge', 'futures_hedge') "
         "WHERE r.ts >= ? "
         "GROUP BY r.id ORDER BY r.id DESC LIMIT 200", (cutoff,)).fetchall()
 

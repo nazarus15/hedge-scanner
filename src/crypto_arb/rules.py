@@ -323,6 +323,40 @@ def _mirror(v: dict, d: dict) -> list[dict]:
     return out
 
 
+def _futures(v: dict, d: dict, now: datetime) -> list[dict]:
+    """YES + perpetual (futhedge.py): a bet on movement, not an arbitrage."""
+    out = [{"id": "model", "lvl": "risk", "title": "Не арбітраж: ставка на рух",
+            "text": "Якщо ціна стоїть до дедлайну — ставка згоряє, збиток = її вартість. Заробіток — лише коли "
+                    "ціна рухається (у бік рівня — торкання ≈ 0, від рівня — RR 1.0)."}]
+    pp = d.get("perp") or {}
+    bv, iv = d.get("bet_vol") or pp.get("bet_vol"), d.get("option_iv") or pp.get("iv")
+    if bv and iv:
+        out.append({"id": "vol", "lvl": "ok" if bv <= 0.85 * iv else "warn", "title": "Рух у ставці дешевший",
+                    "text": f"Ставка оцінює рух у {bv:.0%} річних, опціони — {iv:.0%} ({bv / iv:.0%} від IV)."})
+    out.append({"id": "funding", "lvl": "warn", "title": "Фандинг ф'ючерса",
+                "text": "Кожні 8 год безстроковий ф'ючерс платить або отримує фандинг — він рахується в P&L "
+                        "кожен скан. За довгу угоду може з'їсти помітну частину."})
+    out.append({"id": "basis", "lvl": "warn", "title": "Спот, ф'ючерс і індекс розходяться",
+                "text": "Ставка рахує торкання за спотом (Binance 1m), ф'ючерс торгується за своєю ціною OKX: "
+                        "торкання на споті без такого ж руху ф'ючерса (і навпаки) дає відхилення від плану."})
+    out.append(_weekend(now))
+    mg = d.get("margin") or next((lg.get("est_cost_usd") for lg in v["legs"] if lg.get("outcome") == "perp"),
+                                 None)
+    if mg:
+        out.append({"id": "margin", "lvl": "warn", "title": "Маржа ф'ючерса",
+                    "text": f"Оцінка ${mg:,.2f} (у капіталі, плече ×5). Різкий рух проти позиції "
+                            "до торкання може вимагати доливу маржі."})
+    return out
+
+
+def _weekend(now: datetime) -> dict:
+    """Crypto trades 24/7, but books thin out on weekends: wider spreads, gaps, slower closes."""
+    wk = now.weekday() >= 5 or (now.weekday() == 4 and now.hour >= 20)
+    return {"id": "weekend", "lvl": "warn" if wk else "info", "title": "Вихідні" if wk else "Будній день",
+            "text": ("Вихідні: книги тонші, спреди ширші, різкі рухи частіші — закриття може бути дорожчим, "
+                     "ніж у плані." if wk else "Ліквідність звичайна; на вихідних книги тоншають.")}
+
+
 def _execution(v: dict) -> dict:
     if v["execution"] == "maker":
         return {"id": "execution", "lvl": "warn", "title": "Лімітні ордери",
@@ -369,6 +403,10 @@ def check(d: dict, text: str | None = None, spot: float | None = None, now: date
         out += _digital(v)
     elif v["strategy"] == "mirror_hedge":
         out += _mirror(v, d)
+    elif v["strategy"] == "futures_hedge":
+        out += _futures(v, d, now)
+    if v["strategy"] != "futures_hedge" and _weekend(now)["lvl"] == "warn":
+        out.append(_weekend(now))
     elif v["strategy"] in ("cross_venue", "ladder"):
         out += _pair(v)
     else:

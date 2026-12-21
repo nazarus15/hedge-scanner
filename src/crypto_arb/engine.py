@@ -508,6 +508,7 @@ class ScanResult:
     ladder: list[Opportunity] = field(default_factory=list)     # one venue: YES easier + NO harder level
     cross: list[Opportunity] = field(default_factory=list)
     mirror: list[Opportunity] = field(default_factory=list)     # YES + sold option: risky, simulation only
+    futures: list[Opportunity] = field(default_factory=list)    # YES + perpetual (classic hedge): sim only
     health: dict[str, dict] = field(default_factory=dict)  # venue -> {"ok", "n", "error"}
     spots: dict[str, float] = field(default_factory=dict)
     contracts: list[Contract] = field(default_factory=list)
@@ -549,6 +550,21 @@ def _r2(coin: str, options: list[OptionQuote], venues, f: Filters, now: datetime
         except Exception as e:  # noqa: BLE001 - R2 must not stop the scan
             log.warning("r2 %s %s: %s", coin, exp, e)
     return out
+
+
+def real_legs(o: Opportunity) -> None:
+    """A "which first" synthetic NO is `mult` shares of one outcome: show the order as it is placed."""
+    synth = {c.market_id: c for c in (o.contract, o.other_contract) if c is not None and c.mult != 1.0}
+    for lg in o.legs:
+        c = synth.get(lg.instrument)
+        if c and lg.outcome == "NO":
+            lg.outcome, lg.qty, lg.limit_price = c.outcome, lg.qty * c.mult, lg.limit_price / c.mult
+    if synth and not any("синтетичний NO" in n for n in o.notes):
+        c = next(iter(synth.values()))
+        o.notes.insert(0, f"синтетичний NO: ринок «що раніше», {c.mult:g} частки «{c.outcome}» на кожен NO. "
+                          "Платять 2 (свій рівень першим), 1 (жоден до дедлайну — 50/50) "
+                          "або 0 (інший рівень першим): "
+                          "не менше за NO у кожному випадку; у плані бонус «свій рівень першим» не рахується")
 
 
 def best_per_contract(opps: list[Opportunity]) -> list[Opportunity]:
@@ -653,6 +669,15 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
         except Exception as e:  # noqa: BLE001 - the risky extra must not stop the scan
             log.warning("mirror: %s", e)
     st["mirror"] = len(res.mirror)
+    if getattr(cfg, "futures_enabled", False):
+        from .futhedge import scan as futures_scan
+        try:
+            res.futures = futures_scan(cfg, venues, res.contracts, res.options, res.spots, now)[:20]
+        except Exception as e:  # noqa: BLE001 - the extra must not stop the scan
+            log.warning("futures hedge: %s", e)
+    st["futures"] = len(res.futures)
+    for o in [*res.opportunities, *res.rejected, *res.cross, *res.ladder]:
+        real_legs(o)
     gaps.sort(key=lambda g: -g["ratio"])
     st["vol_gaps"] = gaps[:12] + [g for g in gaps[-12:] if g not in gaps[:12]]   # both ends
     res.stats = st

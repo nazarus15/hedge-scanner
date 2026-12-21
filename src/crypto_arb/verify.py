@@ -157,6 +157,22 @@ def verify(row, plan: dict, src, now: datetime) -> dict:  # noqa: PLR0912, PLR09
                 if settle is not None:
                     lines.append(f"Проданий опціон на експірації: −${short:,.2f}.")
                 final = settle is not None or not exp_before
+    elif strategy == "futures_hedge":
+        eng = row["pnl"] or 0.0
+        if won is not None:
+            final = True
+            if row["status"] == "touched":
+                chk = eng if won else eng - n
+                if not won:
+                    notes.append("Скринер вважав ринок торкнутим, а біржа розрахувала No: YES не заплатив — "
+                                 "P&L менший.")
+            elif row["status"] == "not_touched":
+                chk = eng + n if won else eng
+                if won:
+                    notes.append("Біржа розрахувала Yes, а скринер не бачив торкання: YES заплатив $1 — "
+                                 "P&L більший.")
+            else:
+                chk = eng                       # closed at RR 1.0: the bet was sold, the result is fixed
     elif "other" in plan:
         o = plan["other"]
         st2 = src.status(o["venue"], o["market_id"])

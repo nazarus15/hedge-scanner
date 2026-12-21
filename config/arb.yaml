@@ -112,3 +112,10 @@ mirror:                      # mirror hedge: YES + a SOLD option beyond the barr
   enabled: true
   iv_up: 1.25                # the buyback at the touch is priced with IV x this, as if the touch came now
   max_days: 7                # the simulation opens mirrors whose bet window ends within this many days
+
+futures_hedge:               # classic hedge (Crypovo "Тест ціни"): YES on the touch + a perpetual toward the barrier.
+  enabled: true              # NOT an arbitrage (no movement = the bet is lost): simulation only, to measure it
+  max_days: 45               # bet windows up to this many days
+  cheap: 0.85                # open when the bet-implied touch vol <= 0.85 x the option IV (movement priced cheap)
+  leverage: 5                # perpetual margin = notional / 5, counted in the capital
+  capital_usd: 1000          # one simulated deal

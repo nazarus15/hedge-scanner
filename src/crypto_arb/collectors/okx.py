@@ -67,3 +67,18 @@ def spot_usdt(http: Http, coins: list[str]) -> dict[str, float]:
     d = http.get(f"{API}/market/tickers", params={"instType": "SPOT"})["data"]
     want = {f"{c}-USDT": c for c in coins}
     return {want[t["instId"]]: float(t["last"]) for t in d if t["instId"] in want and fnum(t.get("last"))}
+
+
+def perp(http: Http, coin: str) -> dict | None:
+    """USDT perpetual of the coin: {'inst', 'price' (last), 'funding' (8 h rate; longs pay if > 0)}."""
+    inst = f"{coin}-USDT-SWAP"
+    t = (http.get(f"{API}/market/ticker", params={"instId": inst}).get("data") or [{}])[0]
+    fr = (http.get(f"{API}/public/funding-rate", params={"instId": inst}).get("data") or [{}])[0]
+    return parse_perp(inst, t, fr)
+
+
+def parse_perp(inst: str, ticker: dict, funding: dict) -> dict | None:
+    px = float(ticker.get("last") or 0)
+    if px <= 0:
+        return None
+    return {"inst": inst, "price": px, "funding": float(funding.get("fundingRate") or 0.0)}

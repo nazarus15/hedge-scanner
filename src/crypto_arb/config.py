@@ -54,6 +54,11 @@ class Config:
     mirror_enabled: bool = True        # mirror hedge (YES + sold option): priced for the simulation only
     mirror_iv_up: float = 1.25         # buyback at the touch is priced with the IV raised by this factor
     mirror_max_days: float = 7.0       # the simulation opens mirrors whose bet window ends within this
+    futures_enabled: bool = True       # classic hedge (YES + perpetual toward the barrier): simulation only
+    futures_max_days: float = 45.0     # bet windows up to this long
+    futures_cheap: float = 0.85        # open when bet-implied vol <= this x option IV
+    futures_leverage: float = 5.0      # margin of the perpetual = notional / leverage (in the capital)
+    futures_capital: float = 1000.0    # capital of one simulated futures hedge, USD
     channel_id: str | None = None      # Telegram channel (@name or -100...); else env / auto-discovery
     channel_digest_min: float = 60.0   # digest of all openable deals every N minutes
     channel_new_window_min: float = 120.0  # a deal is "new" if not seen during the last N minutes
@@ -87,6 +92,11 @@ def load(path: str | Path = DEFAULT_CONFIG) -> Config:
         mirror_enabled=bool((raw.get("mirror") or {}).get("enabled", True)),
         mirror_iv_up=float((raw.get("mirror") or {}).get("iv_up", 1.25)),
         mirror_max_days=float((raw.get("mirror") or {}).get("max_days", 7)),
+        futures_enabled=bool((raw.get("futures_hedge") or {}).get("enabled", True)),
+        futures_max_days=float((raw.get("futures_hedge") or {}).get("max_days", 45)),
+        futures_cheap=float((raw.get("futures_hedge") or {}).get("cheap", 0.85)),
+        futures_leverage=float((raw.get("futures_hedge") or {}).get("leverage", 5)),
+        futures_capital=float((raw.get("futures_hedge") or {}).get("capital_usd", 1000)),
         execution=str(raw.get("execution", "maker")),
         channel_id=(raw.get("channel") or {}).get("id"),
         channel_digest_min=float((raw.get("channel") or {}).get("digest_every_min", 60)),

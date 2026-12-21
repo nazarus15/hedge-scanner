@@ -110,6 +110,17 @@ class LiveVenues:
             log.warning("spot: %s", e)
             return {}
 
+    def perp(self, coin: str) -> dict | None:
+        """OKX USDT perpetual (price, 8 h funding) for the futures hedge; cached for the scan."""
+        k = "perp:" + coin
+        if k not in self._cache:
+            try:
+                self._cache[k] = okx.perp(self.http, coin)
+            except Exception as e:  # noqa: BLE001 - no perp: no futures hedge for the coin
+                log.warning("perp %s: %s", coin, e)
+                self._cache[k] = None
+        return self._cache[k]
+
     def book(self, c: Contract) -> tuple[list[Level], list[Level]]:
         if c.key not in self._books:
             mod = polymarket if c.venue == "polymarket" else kalshi

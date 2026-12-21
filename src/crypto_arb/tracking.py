@@ -77,6 +77,9 @@ def leg_names(p: dict) -> tuple[str, str]:
         return f"{p['legs'][0].get('outcome', 'YES')} Kalshi", "спред опціонів"
     if "other" in p:
         return "YES", "NO (інший ринок)"
+    if p["strategy"] == "futures_hedge":
+        f = p.get("perp") or {}
+        return "YES", f"{'лонг' if f.get('side') == 'long' else 'шорт'} {f.get('inst', 'ф`ючерс')}"
     if p["strategy"] == "mirror_hedge":
         return "YES", "продано " + (p.get("option") or {}).get("instrument", "опціон")
     return "NO", (p.get("option") or {}).get("instrument", "опціон")
@@ -89,6 +92,12 @@ def second_qty(p: dict) -> float:
 def branches(p: dict) -> list[tuple[str, float]]:
     """What the position pays at the end in each outcome (the part closed earlier included)."""
     got = realized(p)
+    if p["strategy"] == "futures_hedge":
+        return [
+            ("нічого не рухається: ставка згорає (найгірше)", p["profit_not_touched"] + got),
+            ("торкнеться: ставка платить, ф'ючерс у мінусі (≈ 0)", p["profit_touched"] + got),
+            ("ціна йде від рівня: RR 1.0 — ф'ючерс окупив ставку, ставку продано", got),
+        ]
     if p["strategy"] == "mirror_hedge":
         return [
             ("не торкнеться: опціон згорає, премія лишається", p["profit_not_touched"] + got),
@@ -135,8 +144,13 @@ def stats(row, marks: list, now: datetime) -> dict:
             "qty": second_qty(p),
         },
     ]
+    if p["strategy"] == "futures_hedge":        # the perp: entry price; a short gains when the price falls
+        f = p.get("perp") or {}
+        legs[1]["entry"] = f.get("entry")
+        legs[1]["sign"] = 1.0 if f.get("side") == "long" else -1.0
     for lg in legs:
-        lg["change"] = (lg["now"] - lg["entry"]) * lg["qty"] if lg["now"] is not None else None
+        sign = lg.pop("sign", 1.0)
+        lg["change"] = (lg["now"] - lg["entry"]) * lg["qty"] * sign if lg["now"] is not None else None
     return {
         "plan": p,
         "id": row["id"],

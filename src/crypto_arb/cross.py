@@ -62,6 +62,8 @@ def bet_leg(c: Contract, side: str, f) -> tuple[float | None, object, bool]:
 
 
 def top_profit(yes_c: Contract, no_c: Contract, execution: str = "taker", f=None) -> float | None:
+    if yes_c.mult != 1.0:          # a "which first" synthetic is a NO only: its YES cannot be bought
+        return None
     if execution == "maker":   # limits where realistic, market otherwise; or both at market
         (py, fy, _), (pn, fn, _) = bet_leg(yes_c, "yes", f), bet_leg(no_c, "no", f)
         tk = top_profit(yes_c, no_c, "taker")
@@ -105,6 +107,8 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
                 now: datetime, execution: str = "taker") -> Opportunity | None:
     """taker: walk both ask books; maker: two resting limits one tick above the bids, sized by the volume
     offered at the best asks (the flow that can fill them)."""
+    if yes_c.mult != 1.0:          # a "which first" synthetic is a NO only: its YES cannot be bought
+        return None
     leg_exec = None
     if execution == "maker":
         f = cfg.filters

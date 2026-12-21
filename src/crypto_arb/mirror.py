@@ -165,7 +165,7 @@ def scan(cfg: Config, venues, contracts: list, options: list[OptionQuote], spots
     out = []
     for c in contracts:
         spot = spots.get(c.coin)
-        if not c.yes_ask or contract_ok(c, spot, f, now):
+        if not c.yes_ask or c.mult != 1.0 or contract_ok(c, spot, f, now):
             continue
         cands = sorted(((e, o) for o in options if matches(c, o, now)
                         and (e := top_edge(c, o, now, iv_up)) is not None and e > 0), key=lambda x: -x[0])

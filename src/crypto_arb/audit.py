@@ -105,6 +105,12 @@ def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> di
              ("Як закрилась", STATUS.get(st, st or "—"), ""),
              ("Капітал", f"${cap:,.2f}", ""),
              ("План (гарантовано)", _usd(plan), "good")]
+    if strategy == "futures_hedge":
+        stats += [("План: ціна стоїть", _usd(a), ""), ("План: торкнулось", _usd(b), "")]
+        pp = p.get("perp") or {}
+        if pp:
+            stats += [("Ф'ючерс", f"{pp.get('side', '')} {pp.get('inst', '')} від {_px(pp.get('entry'))}", ""),
+                      ("Фандинг сплачено", _usd(-(pp.get("funding") or 0.0)), "")]
     if strategy in ("reverse_hedge", "mirror_hedge"):
         stats += [("План: не торкнулось", _usd(a), ""), ("План: торкнулось", _usd(b), "")]
     stats += [("Результат", _usd(pnl), "good" if pnl > 0 else "bad" if pnl < 0 else ""),
@@ -155,12 +161,15 @@ def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> di
         m = p.get("mirror") or {}
         a_want = q * m.get("bid", 0.0) - p["legs"][1]["est_fee_usd"] - p["legs"][0]["est_cost_usd"] - p["legs"][0]["est_fee_usd"]
         a_want -= leg_cost
+    elif strategy == "futures_hedge":
+        a_want = -(p["legs"][0]["est_cost_usd"] + p["legs"][0]["est_fee_usd"]) - 2 * p["legs"][1]["est_fee_usd"]
     else:
         a_want = n - cap
     if p.get("realized") is None:
         ok = abs(a - a_want) <= max(0.01, 0.002 * cap)
         add("ok" if ok else "warn", "Формула плану",
             f"«Не торкнулось» {_usd(a)} = " + ("премія − комісії − YES" if strategy == "mirror_hedge" else
+                                                "−(YES + комісії ставки і ф'ючерса)" if strategy == "futures_hedge" else
                                                 f"виплата ${n:,.2f} − капітал ${cap:,.2f}")
             + ("." if ok else f", а має бути {_usd(a_want)}."))
     exp = _t((p.get("option") or {}).get("expiry"))
@@ -318,9 +327,22 @@ def report(row, p: dict, marks: list | None = None, v: dict | None = None) -> di
             got = float(back.group(1))
             story.append(f"Рівень торкнули — YES виграв ${n:,.2f}, проданий опціон викуплено за ${got:,.2f} "
                          f"(найгірша модель ${bb:,.2f}): {'дешевше' if got <= bb else 'ДОРОЖЧЕ'} на ${abs(bb - got):,.2f}.")
+    elif strategy == "futures_hedge":
+        pp = p.get("perp") or {}
+        fund = pp.get("funding") or 0.0
+        tail = f" Фандинг за час угоди {_usd(-fund)}." if abs(fund) > 0.005 else ""
+        if st == "touched":
+            story.append(f"Рівень торкнули — YES заплатив ${n:,.2f}, ф'ючерс закрито зі збитком: як і задумано, "
+                         f"разом ≈ 0 (план {_usd(b)})." + tail)
+        elif st == "not_touched":
+            story.append(f"Ціна не дійшла до рівня і не відійшла до RR 1.0 — ставка згоріла, це найгірший "
+                         f"сценарій стратегії (план {_usd(a)})." + tail)
+        elif st == "early":
+            story.append("Ціна пішла від рівня: прибуток ф'ючерса окупив ставку (RR 1.0) — ф'ючерс закрито, "
+                         "ставку продано за bid; результат — її залишкова вартість." + tail)
     elif strategy == "mirror_hedge" and st == "not_touched":
         story.append("Рівень не торкнули — YES згорів, проданий опціон теж, премія лишилась.")
-    elif st == "early":
+    elif st == "early" and strategy != "futures_hedge":
         m = RE_EARLY.search(ev)
         if m and end and closed:
             story.append(f"Закрито достроково: продаж обох ніг давав {_usd(float(m.group(1)))} проти гарантованого плану "
