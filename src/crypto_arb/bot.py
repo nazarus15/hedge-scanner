@@ -172,6 +172,14 @@ def report_text(db, now: datetime) -> str:
     blocks = [_group("📒 Мої угоди", storage.my_positions(db, 500), now, since, True),
               _group("🧪 Симуляція", storage.sim_positions(db, 2000), now, since, True),
               _group("🤖 Автотрекінг сигналів", storage.all_positions(db, 2000), now, since, False, 5)]
+    from .sim import RULES_SINCE, summary  # noqa: PLC0415
+
+    new = [r for r in storage.sim_positions(db, 2000) + storage.all_positions(db, 2000)
+           if r["opened"] >= RULES_SINCE]
+    s = summary(new) if new else None
+    if s and blocks[1]:
+        blocks[1].append(f"Після виправлень 21.12 (сим + авто): закрито {s['closed']}, в плюсі {s['wins']}, "
+                         f"{_usd(s['pnl'])}; відкрито {s['open']}")
     body = "\n\n".join("\n".join(b) for b in blocks if b) or "Угод ще немає."
     head = f"{'🌙 Вечірній' if evening else '🌅 Ранковий'} звіт · {k:%d.%m %H:%M}"
     links = f'<a href="{PAGE}sim.html">Симуляція</a> · <a href="{TRADE}">Мої угоди</a>'

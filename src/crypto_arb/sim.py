@@ -285,6 +285,26 @@ def _mirror_rows(ms: list[dict]) -> str:
     return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>"
 
 
+# 21.12.2026: hedge first, full option cover, >= 2 % from the barrier, <= 2 per level, early-close slippage.
+# Positions opened before follow the old rules: their results are shown apart.
+RULES_SINCE = "2026-12-21T18:00:00+00:00"
+
+
+def _eras(rows) -> str:
+    """Closed results before and after the rule changes of RULES_SINCE, one line each."""
+    out = []
+    for name, part in (("до виправлень 21.12", [r for r in rows if r["opened"] < RULES_SINCE]),
+                       ("після виправлень", [r for r in rows if r["opened"] >= RULES_SINCE])):
+        s = summary(part) if part else None
+        if not s or not s["closed"]:
+            out.append(f"<b>{name}</b>: закритих ще немає" + (f", відкрито {s['open']}" if s else ""))
+            continue
+        out.append(f"<b>{name}</b>: закрито {s['closed']}, в плюсі {s['wins']}, "
+                   f"<span class={_cls(s['pnl'])}>{_usd(s['pnl'])}</span> (план {_usd(s['plan_closed'])}), "
+                   f"торкнулось {s['touched']}")
+    return "<p class=muted>" + " · ".join(out) + "</p>"
+
+
 def page(db, now: datetime | None = None) -> str:
     from .export import CSS, FONTS, JS, _more, _paper_rows, _paper_stats  # noqa: PLC0415 - export imports this module
 
@@ -322,7 +342,7 @@ def page(db, now: datetime | None = None) -> str:
            f"Торкнулось {s['touched']}, скасовано (ліміти не виконались) "
            f"{s['cancelled']}."
            + (f" <b>Недійсних (помилка даних, поза статистикою): {s['invalid']}.</b>" if s["invalid"] else "")
-           + "</p>")
+           + "</p>" + _eras(rows))
     by = "".join(f"<tr><td class=l>{escape(NAMES.get(k, k))}</td><td>{x['n']}</td><td>{x['wins']}</td>"
                  f"<td class={_cls(x['pnl'])}>{_usd(x['pnl'])}</td><td>{_usd(x['plan'])}</td>"
                  f"<td>{(x['pnl'] / x['cap'] if x['cap'] else 0):+.2%}</td></tr>" for k, x in s["by"].items())
