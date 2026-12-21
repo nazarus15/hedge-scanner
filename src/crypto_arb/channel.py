@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from . import storage
 from .alerts import MANUAL, PAGE, _money, _rate, format_opportunity, title
-from .models import Opportunity
+from .models import Opportunity, safe_cross
 
 log = logging.getLogger(__name__)
 API = "https://api.telegram.org"
@@ -77,14 +77,9 @@ def outages(db, health: dict, now: datetime) -> list[str]:
 
 # ---------- what to post ----------
 
-def safe_cross(venue: str) -> bool:
-    """Cross pairs are posted only in the safe direction: YES Polymarket + NO Kalshi (see cross.py)."""
-    return venue == "polymarket"
-
-
 def openable(res) -> list[Opportunity]:
     """Deals that pass the filters now — the same set the page lists in its main tables, best APR first."""
-    cross = [o for o in res.cross if safe_cross(o.contract.venue)]
+    cross = [o for o in res.cross if safe_cross(o.contract, o.other_contract)]
     extra = getattr(res, "digital", []) + getattr(res, "ladder", [])
     return sorted(res.opportunities + cross + extra, key=lambda o: -o.apr)
 

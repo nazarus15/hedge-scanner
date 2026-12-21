@@ -40,6 +40,7 @@ from crypto_arb.models import (
     Contract,
     Level,
     OptionQuote,
+    safe_cross,
 )
 from crypto_arb.pricing import bs_price, touch_prob
 
@@ -350,6 +351,14 @@ def test_cross_pairs_and_pricing_safe_direction():
     assert "РИЗИК" in risky.notes[0]
     assert should_alert(opp, Config(coins={}, venues={}, alert_min_apr=0, alert_min_profit=0))
     assert not should_alert(risky, Config(coins={}, venues={}, alert_min_apr=0, alert_min_profit=0))
+    # YES on Polymarket closing an hour before the Kalshi NO: a touch in that hour loses both legs
+    early = price_cross(replace(pm, window_end=ks.window_end - timedelta(hours=1)), ks, [Level(0.05, 1000)],
+                        [Level(0.92, 1000)], c, NOW)
+    assert "раніше" in early.notes[0]
+    assert not should_alert(early, Config(coins={}, venues={}, alert_min_apr=0, alert_min_profit=0))
+    assert safe_cross(pm, ks) and not safe_cross(ks, pm) and not safe_cross(early.contract, ks)
+    assert safe_cross({"venue": "polymarket", "window_end": "2027-01-02T00:00:00+00:00"},
+                      {"venue": "kalshi", "window_end": "2027-01-01T23:00:00+00:00"})
 
 
 def test_cross_pairs_need_same_level_and_deadline():

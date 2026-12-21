@@ -9,8 +9,7 @@ from html import escape, unescape
 from pathlib import Path
 
 from . import audit, nav, rules, scenarios, storage, tracking
-from .channel import safe_cross
-from .models import option_url, safe_url
+from .models import option_url, safe_cross, safe_url
 
 FONTS = ('<link rel=preconnect href="https://fonts.gstatic.com" crossorigin><link rel=stylesheet '
          'href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:'
@@ -501,14 +500,15 @@ def _pair_leg(o: dict, side: str, x: dict, px: float, k: str, ladder: bool) -> s
 
 def _pair_rows(opps: list[dict], ladder: bool = False) -> str:
     rows = []
-    for o in sorted(opps, key=lambda o: o["contract"]["venue"] != "polymarket"):   # risky direction last
+    for o in sorted(opps, key=lambda o: not safe_cross(o["contract"], o["other_contract"])):   # risky last
         c, oc = o["contract"], o["other_contract"]
         n = o["n_contracts"]
 
         steps = [_pair_leg(o, "YES", c, o["cost_bet"] / n, "bet", ladder),
                  _pair_leg(o, "NO", oc, o["cost_option"] / n, "opt", ladder)]
-        risky = not ladder and c["venue"] != "polymarket"
-        badge = " <span class='tag risk'>ризиковий напрям</span>" if risky else ""
+        risky = not ladder and not safe_cross(c, oc)
+        badge = (" <span class='tag risk'>ризиковий напрям</span>" if c["venue"] != "polymarket" else
+                 " <span class='tag risk'>YES закривається раніше</span>") if risky else ""
         yes = _rung(c, oc) if ladder else _v(c["venue"])
         no = _rung(oc, c) if ladder else _v(oc["venue"])
         cells = (_deal(o, badge)
@@ -676,8 +676,8 @@ def render(db) -> str:
         hedges = [o for o in opps if o["strategy"] == "reverse_hedge" and o["passed"]]
         near = [o for o in opps if o["strategy"] == "reverse_hedge" and not o["passed"]]
         allcross = [o for o in opps if o["strategy"] == "cross_venue"]
-        cross = [o for o in allcross if safe_cross(o["contract"]["venue"])]          # same set as the channel
-        risky = [o for o in allcross if not safe_cross(o["contract"]["venue"])]
+        cross = [o for o in allcross if safe_cross(o["contract"], o.get("other_contract"))]          # same set as the channel
+        risky = [o for o in allcross if not safe_cross(o["contract"], o.get("other_contract"))]
         digital = [o for o in opps if o["strategy"] == "digital_spread"]
         ladder = [o for o in opps if o["strategy"] == "ladder"]
         deals = hedges + cross + digital + ladder

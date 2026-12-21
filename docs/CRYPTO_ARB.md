@@ -42,7 +42,7 @@ job `post` (шле `outbox.json` у канал *після* деплою, щоб
 | strategy | Ноги | Гілки P&L | Статус |
 |---|---|---|---|
 | `reverse_hedge` (R1, `engine`+`pricing`) | NO на «торкнеться H» + пут (H<S, K>H) / кол (H>S, K<H) | A не торкнулось = N − NO − fee − опціон − fee; B торкнулось = Q·cover·(1−haircut) − sell fee − витрати. Q = N/cover | арбітраж, гарантований мінімум = min(A,B) |
-| `cross_venue` (R4, `cross.py`) | YES Polymarket + NO Kalshi того ж рівня/дати | ≥ $1 у кожному випадку; лише безпечний напрям (свічка Binance vs CF RTI) | арбітраж |
+| `cross_venue` (R4, `cross.py`) | YES Polymarket + NO Kalshi того ж рівня/дати | ≥ $1 у кожному випадку; лише безпечний напрям (свічка Binance vs CF RTI) і YES закривається не раніше за NO (`models.safe_cross`) | арбітраж |
 | `ladder` (`ladder.py`) | YES легшого рівня + NO важчого на одному майданчику | ≥ $1 (обидва платять $2, якщо торкнувся лише легший) | арбітраж |
 | `digital_spread` (R2, `r2.py`) | Kalshi «вище X в момент T» + вертикальний спред з тією ж експірацією | статичний, без шляху ціни | арбітраж |
 | `mirror_hedge` (`mirror.py`) | YES + **проданий** опціон за бар'єром | модельний (викуп за BS при S=H, IV×1.25) | ризик, лише sim |

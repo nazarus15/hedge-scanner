@@ -7,6 +7,7 @@ from __future__ import annotations
 from html import escape
 
 from . import storage
+from .models import safe_cross
 
 ICONS = {   # 20x20 line icons (stroke = currentColor)
     "deals": '<path d="M4 7h11l-3-3M16 13H5l3 3"/>',
@@ -25,8 +26,6 @@ def icon(name: str) -> str:
 
 def counts(db) -> dict:
     """{'deals', 'mine', 'sim'}: deals shown now, the owner's open positions, open simulations."""
-    from .channel import safe_cross  # noqa: PLC0415
-
     run = storage.last_run(db)
     deals = 0
     if run:
@@ -34,7 +33,7 @@ def counts(db) -> dict:
             s = o.get("strategy")
             if s == "reverse_hedge" and o.get("passed"):
                 deals += 1
-            elif s == "cross_venue" and safe_cross((o.get("contract") or {}).get("venue", "")):
+            elif s == "cross_venue" and safe_cross(o.get("contract") or {}, o.get("other_contract")):
                 deals += 1
             elif s in ("digital_spread", "ladder"):
                 deals += 1

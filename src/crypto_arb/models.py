@@ -225,6 +225,27 @@ def safe_url(url: object) -> str:
     return u if u.lower().startswith(("https://", "http://")) else ""
 
 
+def _end(c) -> datetime | None:
+    v = c.get("window_end") if isinstance(c, dict) else getattr(c, "window_end", None)
+    if isinstance(v, str):
+        try:
+            v = datetime.fromisoformat(v)
+        except ValueError:
+            return None
+    return v if isinstance(v, datetime) else None
+
+
+def safe_cross(yes, no=None) -> bool:
+    """A cross pair (YES on `yes`, NO on `no`; Contract objects or dicts) is safe only as YES Polymarket +
+    NO Kalshi (a Binance-only wick pays both legs, see cross.py) AND with the YES window ending no earlier
+    than the NO window: a touch after YES has closed but before NO closes loses both legs."""
+    venue = yes.get("venue") if isinstance(yes, dict) else getattr(yes, "venue", "")
+    if venue != "polymarket":
+        return False
+    ye, ne = _end(yes), _end(no) if no is not None else None
+    return ye is None or ne is None or (ne - ye).total_seconds() <= 60.0
+
+
 def option_url(venue: str, instrument: str, coin: str) -> str:
     """Web page of an option (or its chain, where the venue has no page per instrument)."""
     base = instrument.split("-", maxsplit=1)[0]

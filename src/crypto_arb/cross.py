@@ -23,7 +23,7 @@ from .engine import (
     pick_execution,
     sync_contract,
 )
-from .models import Contract, ExitRule, Leg, Level, Opportunity
+from .models import Contract, ExitRule, Leg, Level, Opportunity, safe_cross
 from .pricing import cost_of
 
 log = logging.getLogger(__name__)
@@ -143,8 +143,10 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
     if profit <= 0:
         return None
     safe = yes_c.venue == "polymarket"
+    early = safe and not safe_cross(yes_c, no_c)      # YES closes first: a touch in the gap loses both
     days = max((max(yes_c.window_end, no_c.window_end) - now).total_seconds() / 86400.0, 1e-6)
-    notes = ["безпечний напрям: шпилька лише на Binance виграє обидві ноги" if safe else
+    notes = ["РИЗИК: YES закривається раніше за NO — торкання між дедлайнами програє обидві ноги" if early
+             else "безпечний напрям: шпилька лише на Binance виграє обидві ноги" if safe else
              "РИЗИК: різні джерела ціни — торкання лише на Binance програє обидві ноги"]
     if leg_exec:
         how = {"limit": "ліміт", "market": "маркет"}

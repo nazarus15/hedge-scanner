@@ -11,7 +11,7 @@ from hedge_scanner.notify import send_telegram
 
 from . import scenarios, storage
 from .config import Config
-from .models import TOUCH_DOWN, Opportunity, option_url, safe_url
+from .models import TOUCH_DOWN, Opportunity, option_url, safe_cross, safe_url
 
 MANUAL = "Рішення і виконання — вручну."   # CLAUDE.md: every alert carries the manual-execution line
 PAGE = "https://nazarus15.github.io/hedge-scanner/arb/"
@@ -135,8 +135,8 @@ def plain(text: str) -> str:
 
 
 def should_alert(o: Opportunity, cfg: Config) -> bool:
-    """Cross-venue pairs are alerted only in the safe direction (YES Polymarket + NO Kalshi)."""
-    if o.strategy == "cross_venue" and o.contract.venue != "polymarket":
+    """Cross-venue pairs are alerted only when safe (YES Polymarket + NO Kalshi, YES not ending first)."""
+    if o.strategy == "cross_venue" and not safe_cross(o.contract, o.other_contract):
         return False
     return o.apr >= cfg.alert_min_apr and o.min_profit >= cfg.alert_min_profit
 
