@@ -84,12 +84,28 @@ def parse_market(m: dict, coin: str, series: str) -> Contract | None:
     )
 
 
+MAX_PAGES = 5
+
+
+def markets(http: Http, **params) -> list[dict]:
+    """All markets of a query, following the cursor (a daily BTC event alone has ~190 strikes)."""
+    out: list[dict] = []
+    cursor = None
+    for _ in range(MAX_PAGES):
+        page = {**params, "limit": 200} | ({"cursor": cursor} if cursor else {})
+        d = http.get(f"{API}/markets", params=page)
+        out += d.get("markets") or []
+        cursor = d.get("cursor")
+        if not cursor:
+            break
+    return out
+
+
 def discover(http: Http, coin: str, series_list: list[str], extra: list[str] = ()) -> list[Contract]:
     """Configured series, plus auto-found ones (`extra`) whose markets must read as one-touch."""
     out = []
     for s in [*series_list, *[x for x in extra if x not in series_list]]:
-        d = http.get(f"{API}/markets", params={"series_ticker": s, "status": "open", "limit": 200})
-        for m in d.get("markets") or []:
+        for m in markets(http, series_ticker=s, status="open"):
             if s not in series_list and not one_touch_rules(m.get("rules_primary", "")):
                 continue
             c = parse_market(m, coin, s)
@@ -151,10 +167,9 @@ def discover_digital(http: Http, coin: str, close: datetime) -> list[Contract]:
     Settles on the 60-second average of the CF Benchmarks BRTI before the close time, not on a touch:
     `kind` stays TOUCH_UP (strike_type greater) and `family` is "digital"."""
     ts = int(close.timestamp())
-    d = http.get(f"{API}/markets", params={"series_ticker": f"KX{coin}D", "status": "open", "limit": 200,
-                                           "min_close_ts": ts - 60, "max_close_ts": ts + 60})
     out = []
-    for m in d.get("markets") or []:
+    for m in markets(http, series_ticker=f"KX{coin}D", status="open", min_close_ts=ts - 60,
+                     max_close_ts=ts + 60):
         c = parse_market(m, coin, f"KX{coin}D")
         if c and c.kind == TOUCH_UP and abs((c.window_end - close).total_seconds()) <= 60:
             out.append(replace(c, family="digital", source="cf_brti_60s_avg"))

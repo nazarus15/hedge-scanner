@@ -136,3 +136,20 @@ def test_digital_deal_on_page_and_in_channel(tmp_path):
     assert "<b>+$200.97</b> гарантовано · за 1 год" in text and "вручну" in text
     assert "продай call <a href=\"https://www.deribit.com/options/BTC/BTC-15DEC26-98000-C\">" in text
     assert "маржі" in text
+
+
+def test_kalshi_markets_follows_the_cursor():
+    """A page is at most 200 markets: a daily event with more strikes must not lose the rest silently."""
+    pages = {None: {"markets": [{"ticker": "a"}], "cursor": "c1"},
+             "c1": {"markets": [{"ticker": "b"}], "cursor": ""}}
+
+    class Paged:
+        calls: list = []
+
+        def get(self, url, params=None):
+            self.calls.append(params)
+            return pages[params.get("cursor")]
+
+    h = Paged()
+    assert [m["ticker"] for m in kalshi.markets(h, series_ticker="KXBTCD")] == ["a", "b"]
+    assert len(h.calls) == 2 and h.calls[1]["cursor"] == "c1" and h.calls[0]["limit"] == 200
