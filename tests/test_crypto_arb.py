@@ -705,13 +705,26 @@ def test_kalshi_dated_series_family():
 
 
 def test_long_bets_allow_quarterly_expiry_a_few_days_early():
-    f = Filters()
+    """full_cover_only off: a long bet may use an expiry up to 7 % of the time left before its deadline."""
+    f = Filters(full_cover_only=False)
     half_year = contract(days=200)                       # deadline in 200 days
     early = option(days=200 - 8)                          # quarterly expiry 8 days before it
     assert max_gap_days(half_year, f, NOW) == pytest.approx(14.0)
     assert option_matches(half_year, early, f, NOW)
     month = contract(days=30)
     assert not option_matches(month, option(days=30 - 8), f, NOW)   # short bet: still 3 days at most
+
+
+def test_full_cover_only_by_default():
+    """25.12 (owner): by default only an option that lives to the bet's deadline hedges it (#188, #189 lost
+    -$499 to touches after a shorter option had expired)."""
+    f = Filters()
+    assert f.full_cover_only
+    half_year = contract(days=200)
+    assert not option_matches(half_year, option(days=200 - 8), f, NOW)           # 8 days early: out
+    assert not option_matches(half_year, option(days=200 - 1 / 24), f, NOW)      # even an hour early
+    assert option_matches(half_year, option(days=200), f, NOW)                   # same moment: in
+    assert option_matches(half_year, option(days=210), f, NOW)                   # later: in
 
 
 def test_cross_maker_mixes_limit_and_market_legs():

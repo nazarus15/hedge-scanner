@@ -210,7 +210,7 @@ def option_matches(c: Contract, o: OptionQuote, f: Filters, now: datetime | None
     elif o.opt_type != "call" or not (c.level * (1.0 - f.max_strike_distance) <= o.strike < c.level):
         return False
     gap_days = (c.window_end - o.expiry).total_seconds() / 86400.0
-    if gap_days > max_gap_days(c, f, now):
+    if gap_days > (0.0 if f.full_cover_only else max_gap_days(c, f, now)):
         return False
     # an option about to expire covers nothing (15.12, paper #50: it expired 2 min after the entry)
     now = now or datetime.now(UTC)

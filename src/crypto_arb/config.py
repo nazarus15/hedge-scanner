@@ -20,6 +20,9 @@ class Filters:
     # touch came after the expiry (#38-#50, -$2,328). No fixed gap: only up to 7 % of the time left.
     max_uncovered_days: float = 0.0
     max_uncovered_frac: float = 0.07        # long bets: the gap may be up to 7 % of the time left
+    # 25.12 (owner): only options that live to the bet's deadline. The week's worst losses (#188, #189:
+    # -$499) were touches after a shorter option had expired. Off: the 7 % gap above applies.
+    full_cover_only: bool = True
     min_days_left: float = 0.25
     min_option_hours: float = 6.0           # the hedge option must live at least this long after the entry
     min_cover_frac: float = 0.93            # ... and cover at least this share of the bet's remaining window

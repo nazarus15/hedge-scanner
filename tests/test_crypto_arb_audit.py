@@ -1,6 +1,7 @@
 """Audit of closed positions (audit.py): statistics, open/close checks and the story."""
 
 import json
+from dataclasses import replace
 from datetime import timedelta
 
 from test_crypto_arb import NOW
@@ -103,7 +104,9 @@ def test_option_expiring_right_after_entry_and_unfilled_hedge(tmp_path):
     assert not option_matches(c, option(days=1 / 720), F0, NOW)          # 2 min left
     assert not option_matches(c, option(days=0.4), F0, NOW)              # 40 % of the window
     assert not option_matches(c, option(days=0.6), F0, NOW)             # 60 %: no longer enough (#38-#50)
-    assert option_matches(c, option(days=0.95), F0, NOW)
+    assert not option_matches(c, option(days=0.95), F0, NOW)            # 95 %: out by default (full cover)
+    assert option_matches(c, option(days=0.95), replace(F0, full_cover_only=False), NOW)
+    assert option_matches(c, option(days=1.0), F0, NOW)
     opp = _opp(days=30, opt_days=31)
     db, pid = _closed(tmp_path, opp, "touched", -opp.capital, ["touched: option sold at 0.00"])
     r = storage.get_position(db, pid)
