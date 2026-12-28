@@ -95,13 +95,13 @@ def save_run(db: sqlite3.Connection, res) -> int:
 SLIM_KEYS = ("strategy", "coin", "key", "anchor", "since", "apr", "min_profit", "capital", "days")
 
 
-def prune(db: sqlite3.Connection, keep_days: float = 14.0) -> None:
+def prune(db: sqlite3.Connection, keep_days: float = 14.0, now: datetime | None = None) -> None:
     """Keep the DB small for the `data` branch (a scan every 5 min = 288 runs a day).
 
     Runs older than keep_days go. Of the rest, only the last two keep the full deal data (books, ladder,
     plan): older ones keep the few fields that lifetimes / history read, and stats without vol_gaps.
     Rejected rows are kept for the last run only."""
-    cutoff = iso(datetime.now(UTC) - timedelta(days=keep_days))
+    cutoff = iso((now or datetime.now(UTC)) - timedelta(days=keep_days))
     old = [r[0] for r in db.execute("SELECT id FROM runs WHERE ts < ?", (cutoff,))]
     for rid in old:
         db.execute("DELETE FROM opportunities WHERE run_id = ?", (rid,))

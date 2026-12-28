@@ -466,7 +466,7 @@ def test_save_run_and_render(tmp_path):
     storage.save_run(db, res)
     html = render(db)
     assert "Зворотний хедж" in html and "BTC-65000-P" in html and "вручну" in html
-    storage.prune(db)
+    storage.prune(db, now=NOW)            # the test's clock: with the real one, runs at NOW age out
     assert storage.last_run(db) is not None
 
 
@@ -1161,3 +1161,18 @@ def test_monitor_error_logged_once_while_it_repeats(tmp_path):
         paper.monitor(Down, Broken([], [], {}, {}), NOW + timedelta(minutes=5 * (k + 1)))
     events = [e["event"] for e in json.loads(storage.get_position(db, pid)["events"])]
     assert sum("monitor error" in e for e in events) == 1
+
+
+def test_sim_plan_totals_skip_non_arbitrage_worst_case():
+    """28.12: YES + perpetual / mirror carry their worst case in min_profit (a loss by design); summed into
+    "План" they turned the simulation's plan negative (-$3,703 closed) though every arbitrage plan was > 0."""
+    from crypto_arb import sim  # noqa: PLC0415
+
+    def row(i, strat, mp, st="early"):
+        plan = {"strategy": strat, "min_profit": mp, "capital": 100.0, "coin": "BTC"}
+        return {"id": i, "status": st, "plan": json.dumps(plan), "pnl": 5.0, "mtm": None, "verify": None}
+
+    s = sim.summary([row(1, "reverse_hedge", 7.0), row(2, "futures_hedge", -150.0),
+                     row(3, "mirror_hedge", -40.0, "open")])
+    assert s["plan_closed"] == 7.0 and s["plan_open"] == 0.0
+    assert s["by"]["futures_hedge"]["plan"] == 0.0

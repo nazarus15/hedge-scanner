@@ -62,6 +62,14 @@ def value(r) -> float | None:
     return r["mtm"] if r["status"] in ("open", "pending") else r["pnl"]
 
 
+# Not arbitrage: their "min_profit" is the worst case (a loss by design), not a guaranteed plan.
+NO_PLAN = ("futures_hedge", "mirror_hedge")
+
+
+def _plan(p: dict) -> float:
+    return 0.0 if p.get("strategy") in NO_PLAN else p.get("min_profit") or 0.0
+
+
 def summary(rows) -> dict:
     live = [r for r in rows if r["status"] in ("open", "pending")]
     plans = {r["id"]: json.loads(r["plan"]) for r in rows}
@@ -74,15 +82,15 @@ def summary(rows) -> dict:
         s = by.setdefault(plans[r["id"]]["strategy"], {"n": 0, "pnl": 0.0, "plan": 0.0, "wins": 0, "cap": 0.0})
         s["n"] += 1
         s["pnl"] += r["pnl"] or 0.0
-        s["plan"] += plans[r["id"]].get("min_profit") or 0.0
+        s["plan"] += _plan(plans[r["id"]])
         s["wins"] += (r["pnl"] or 0.0) > 0
         s["cap"] += plans[r["id"]]["capital"]
     return {
         "open": len(live), "pending": sum(r["status"] == "pending" for r in live),
         "capital": sum(plans[r["id"]]["capital"] for r in live), "mtm": sum(r["mtm"] or 0.0 for r in live),
-        "plan_open": sum(plans[r["id"]].get("min_profit") or 0.0 for r in live),
+        "plan_open": sum(_plan(plans[r["id"]]) for r in live),
         "closed": len(done), "pnl": sum(r["pnl"] or 0.0 for r in done),
-        "plan_closed": sum(plans[r["id"]].get("min_profit") or 0.0 for r in done),
+        "plan_closed": sum(_plan(plans[r["id"]]) for r in done),
         "cap_closed": sum(plans[r["id"]]["capital"] for r in done),
         "wins": sum((r["pnl"] or 0.0) > 0 for r in done),
         "touched": sum(r["status"] == "touched" for r in done),
@@ -153,7 +161,9 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
             f"<td>{_ts(r['opened'])}</td><td>{_ts(c['window_end'])}"
             f"<div class=sub>{'' if left <= 0 else f'{left:.1f} дн'}</div></td>"
             f"<td>{escape(STATUS['invalid'] if audit.invalid(p) else STATUS.get(r['status'], r['status']))}</td><td>${p['capital']:,.0f}</td>"
-            f"<td class=good>{_usd(p.get('min_profit'))}</td><td class={_cls(val)}>{_usd(val)}</td>"
+            + (f"<td class=muted title='не арбітраж: гірший випадок, не план'>гірший {_usd(p.get('min_profit'))}</td>"
+               if p.get("strategy") in NO_PLAN else f"<td class=good>{_usd(p.get('min_profit'))}</td>")
+            + f"<td class={_cls(val)}>{_usd(val)}</td>"
             f"<td>{sm['icon']}</td><td>{ver}</td><td class=tg>▸</td></tr>"
             f"<tr class=det hidden><td colspan=11>{detail}</td></tr>")
 
