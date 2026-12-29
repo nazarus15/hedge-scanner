@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
-from . import fees
+from . import fees, fill
 from .config import Config, Filters
 from .models import TOUCH_DOWN, Contract, ExitRule, Leg, Level, Opportunity, OptionQuote
 from .pricing import (
@@ -290,7 +290,7 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
     na = [(x.price, x.size) for x in no_asks]
     oa = [(x.price, x.size) for x in opt_asks]
     steps: list = []
-    leg_exec = None
+    leg_exec, chance = None, ""
     if execution == "maker":
         (ln, bf, bet_lim), (lo, of, opt_lim) = leg_quotes(c, o, f)
         if not (bet_lim or opt_lim):
@@ -319,6 +319,7 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
         rate = o.maker_fee_rate if (opt_lim and o.maker_fee_rate is not None) else o.fee_rate
         fee_opt = fees.option_fee(lo, o.index, q, rate, o.fee_cap)
         leg_exec = {"bet": "limit" if bet_lim else "market", "opt": "limit" if opt_lim else "market"}
+        chance = fill.of_limit(c, ln, c.no_ask) if bet_lim else ""
     else:
         if not na or not oa:
             return None, "empty book"
@@ -405,7 +406,7 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
         recovery_buffer=buf, uncovered_days=unc_days, uncovered_prob=unc_prob, uncovered_loss=unc_loss,
         bet_vol=bet_vol, option_iv=o.mark_iv, legs=legs, exits=exits, notes=notes,
         book_bet=[list(x) for x in na[:BOOK_LEVELS]], book_opt=[list(x) for x in oa[:BOOK_LEVELS]],
-        ladder=ladder_of(steps), execution=execution, leg_exec=leg_exec,
+        ladder=ladder_of(steps), execution=execution, leg_exec=leg_exec, fill=chance,
     )
     return opp, "ok"
 
@@ -425,7 +426,16 @@ def pick_execution(mk: Opportunity | None, tk: Opportunity | None, f: Filters) -
             tk.notes.insert(0, f"маркетом вигідніше: мін. ${tk.min_profit:,.2f} проти "
                                f"${mk.min_profit:,.2f} лімітом (глибший стакан)")
             return tk
+        if passes(tk, f) is None and mk.fill == fill.LOW:
+            tk.notes.insert(0, f"лімітка навряд чи виконається (дала б ${mk.min_profit:,.2f}) — обидві "
+                               "ноги маркетом")
+            return tk
     return mk
+
+
+def rank(o: Opportunity) -> tuple[bool, float]:
+    """Best APR first, but a trade that can be had beats a limit that will hardly fill."""
+    return o.fill != fill.LOW and o.min_profit > 0, o.apr
 
 
 def touch_exit_value(c: Contract, o: OptionQuote, cov: float, f: Filters) -> tuple[float, bool]:
@@ -579,7 +589,7 @@ def best_per_contract(opps: list[Opportunity]) -> list[Opportunity]:
     best: dict[str, Opportunity] = {}
     for o in opps:
         k = o.contract.key
-        if k not in best or o.apr > best[k].apr:
+        if k not in best or rank(o) > rank(best[k]):
             best[k] = o
     return sorted(best.values(), key=lambda x: -x.apr)
 
@@ -653,7 +663,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
                     st["pairs_priced"] += 1
                     priced.append(opp)
             if mine:
-                top = max(mine, key=lambda x: x.apr)
+                top = max(mine, key=rank)
                 top.alternatives = alternatives_of(top, mine)
                 top.combined = combine(c, books, no_book, f, now)
         if spec.get("kalshi") and hasattr(venues, "digitals"):

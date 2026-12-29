@@ -62,7 +62,7 @@ def cmd_scan(a) -> int:
               f"min ${o.min_profit:,.2f} APR {o.apr:.0%}")
     send = None if a.notify else print
     kw = {"send": send} if send else {}
-    alerted = dispatch(db, res.opportunities + res.cross, cfg, now, **kw)
+    alerted = dispatch(db, [o for o in res.opportunities + res.cross if o.fill != "low"], cfg, now, **kw)
     from . import simcfg
 
     sim_set = simcfg.load(db, cfg)      # the config's defaults or what the owner set on the simulation page

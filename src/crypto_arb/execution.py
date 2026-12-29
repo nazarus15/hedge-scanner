@@ -70,6 +70,7 @@ def plan_of(o: Opportunity, capital_cap: float) -> dict:
                       est_fee_usd=leg.est_fee_usd * s) for leg in o.legs],
         "exits": [e.__dict__ for e in o.exits],
         "execution": o.execution, "leg_exec": o.leg_exec, "spot": o.spot,
+        "fill": o.fill,           # the estimate at entry, to compare with what really filled
         # limit prices: bet $/contract; second leg: option $/coin or the other market's $/contract
         "limits": {"bet": o.cost_bet / o.n_contracts if o.n_contracts else 0.0,
                    "opt": (o.cost_option / o.option_qty) if o.option_qty else

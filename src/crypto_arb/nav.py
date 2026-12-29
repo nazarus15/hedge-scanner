@@ -32,6 +32,8 @@ def counts(db) -> dict:
     if run:
         for o in storage.run_opportunities(db, run["id"]):
             s = o.get("strategy")
+            if o.get("fill") == "low":       # listed apart, folded
+                continue
             if s == "reverse_hedge" and o.get("passed"):
                 deals += 1
             elif s == "cross_venue" and safe_cross(o.get("contract") or {}, o.get("other_contract")):

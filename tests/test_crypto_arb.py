@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from crypto_arb import channel, fees, pricing, sim, storage
+from crypto_arb import channel, fees, fill, nav, pricing, sim, storage
 from crypto_arb.alerts import dispatch, format_opportunity, limit_only, should_alert, warnings
 from crypto_arb.collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from crypto_arb.config import Config, Filters, load
@@ -768,6 +768,45 @@ def test_pair_of_bets_never_counts_two_limit_fills():
     assert opp.min_profit < 3 and passes(opp, c.filters)               # too little to be shown
     assert limit_only(opp) and "⏳ лімітом" in channel.one_line(opp)
     assert any("лімітка" in w for w in warnings(opp))
+
+
+def test_limit_fill_chance_levels():
+    """Thresholds of fill.py: the gap to the seller counts relative to the cheaper side, then the volume."""
+    assert fill.level(0.020, 0.042, 50_000) == "low"            # the 29.12 screenshot: the seller asks double
+    assert fill.level(0.50, 0.52, 500) == "high"                # the same 2 cents at 0.50
+    assert fill.level(0.98, 0.99, 500) == fill.level(0.01, 0.02 - 0.005, 500)      # NO .98 = YES .02
+    assert fill.level(0.50, 0.52, 0) == "low" and fill.level(0.50, None, 500) == "low"      # nobody trades
+    assert fill.level(0.10, 0.12, 50) == "mid" and fill.level(0.10, 0.14, 50) == "low"
+    assert fill.level(0.10, 0.14, 5000) == "mid"
+    c = contract(venue="kalshi", yes_bid=0.04, yes_ask=0.06)
+    c.volume_24h_usd = 10.0                                     # Kalshi: 200 contracts x 0.05
+    assert fill.of_limit(c, 0.95, 0.955) == "high"
+
+
+def test_unlikely_limit_is_folded_on_the_page_and_not_posted(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    good, low = _opp(), _opp()
+    good.fill, low.fill = "high", "low"
+    res = SimpleNamespace(started=datetime.now(UTC), stats={}, health={}, spots={}, opportunities=[low],
+                          cross=[], rejected=[])
+    assert channel.openable(res) == []
+    assert channel.openable(SimpleNamespace(opportunities=[good], cross=[])) == [good]
+    assert "шанс ліміту високий" in channel.one_line(good)
+    storage.save_run(db, res)
+    page = render(db)
+    assert "Лімітка навряд чи виконається <span class=dim>1</span>" in page
+    assert "Зараз немає хеджів" in page and nav.counts(db)["deals"] == 0
+
+
+def test_market_beats_a_limit_that_will_hardly_fill():
+    f = Filters()
+    mk, tk = _opp(), _opp()
+    assert passes(tk, f) is None
+    mk.execution, mk.profit_not_touched, mk.profit_touched = "maker", 900.0, 900.0
+    mk.fill = "high"
+    assert pick_execution(mk, tk, f) is mk
+    mk.fill = "low"
+    assert pick_execution(mk, tk, f) is tk
 
 
 def test_quotes_synced_from_books_and_broken_quotes_rejected():

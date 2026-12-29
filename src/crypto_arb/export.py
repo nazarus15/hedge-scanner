@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import audit, nav, rules, scenarios, storage, tracking
+from . import audit, fill, nav, rules, scenarios, storage, tracking
 from .models import option_url, safe_cross, safe_url
 
 FONTS = ('<link rel=preconnect href="https://fonts.gstatic.com" crossorigin><link rel=stylesheet '
@@ -222,6 +222,15 @@ def _plan(o: dict) -> str:
     return ("<table class=plan><tr><th class=l>Майданчик</th><th class=l>Інструмент</th><th>Дія</th>"
             "<th>К-сть</th><th>Ліміт</th><th>Вартість</th><th>Комісія</th></tr>" + legs + "</table>"
             + (f"<ul>{exits}</ul>" if exits else "") + (f"<ul class=muted>{notes}</ul>" if notes else ""))
+
+
+def _fill(o: dict) -> str:
+    """Estimated chance that the bet limit fills within a day (fill.py)."""
+    k = o.get("fill")
+    if k not in fill.UA:
+        return ""
+    return ("<div class=sub title='Оцінка за історією цін: яка частка таких ліміток виконувалась за добу. Не гарантія'>"
+            f"шанс ліміту: <b>{fill.UA[k]}</b>, {fill.PCT[k]}</div>")
 
 
 def _limit_only(o: dict) -> str:
@@ -481,7 +490,7 @@ def _hedge_rows(opps: list[dict]) -> str:
                  + f"<td>{_f(o['capital'], '${:,.0f}')}</td>"
                  + f"<td class='hide-s {_cls(o['profit_not_touched'])}'>{_money(o['profit_not_touched'])}</td>"
                  + f"<td class='hide-s {_cls(o['profit_touched'])}'>{_money(o['profit_touched'])}</td>"
-                 + _gain(o["min_profit"], _limit_only(o)) + _roi(o) + _apr(o)
+                 + _gain(o["min_profit"], _limit_only(o) + _fill(o)) + _roi(o) + _apr(o)
                  + f"<td>{_left(o['days'])}</td>"
                  + f"<td class=hide-s>{_f(o['recovery_level'], '{:,.6g}')}"
                  f"<div class=sub>{_f(o['recovery_buffer'], '{:+.2%}')}</div></td>")
@@ -522,10 +531,15 @@ def _pair_rows(opps: list[dict], ladder: bool = False) -> str:
                  + f"<td class=l>{yes}<div class=sub>{o['cost_bet'] / n:.3f} · {_how(o, 'bet')}</div></td>"
                  + f"<td class=l>{no}<div class=sub>{o['cost_option'] / n:.3f} · {_how(o, 'opt')}</div></td>"
                  + f"<td>{n:,.0f}</td><td>{_f(o['capital'], '${:,.0f}')}</td>"
-                 + _gain(o["min_profit"], _limit_only(o)) + _roi(o) + _apr(o) + f"<td>{_left(o['days'])}</td>")
+                 + _gain(o["min_profit"], _limit_only(o) + _fill(o)) + _roi(o) + _apr(o) + f"<td>{_left(o['days'])}</td>")
         rows.append(_trow(o, cells, steps, _cross_detail(o), 9))
     return _table(["Угода", "YES", "NO", "К-сть", "Капітал", "Гарантовано", "За строк", "APR", "Строк"], rows,
                   "Зараз немає пар, що проходять фільтри.")
+
+
+def _unlikely(opps: list[dict]) -> str:
+    h, p, w = ([o for o in opps if o["strategy"] == k] for k in ("reverse_hedge", "cross_venue", "ladder"))
+    return ((_hedge_rows(h) if h else "") + (_pair_rows(p) if p else "") + (_pair_rows(w, ladder=True) if w else ""))
 
 
 def _digital_rows(opps: list[dict]) -> str:
@@ -687,6 +701,8 @@ def render(db) -> str:
         risky = [o for o in allcross if not safe_cross(o["contract"], o.get("other_contract"))]
         digital = [o for o in opps if o["strategy"] == "digital_spread"]
         ladder = [o for o in opps if o["strategy"] == "ladder"]
+        unlikely = [o for o in hedges + cross + ladder if o.get("fill") == fill.LOW]
+        hedges, cross, ladder = ([o for o in x if o.get("fill") != fill.LOW] for x in (hedges, cross, ladder))
         deals = hedges + cross + digital + ladder
         mode = next((o.get("execution", "taker") for o in opps), "maker")
         health = json.loads(run["health"] or "{}")
@@ -739,6 +755,9 @@ def render(db) -> str:
                 + (_section("Ставка проти спреду", "Kalshi «вище X» + опціонний спред, та сама експірація",
                             len(digital), _digital_rows(digital), "sec-digital") if digital else "")
                 + "<section id=sec-more><h2>Більше</h2>"
+                + (_more(f"Лімітка навряд чи виконається <span class=dim>{len(unlikely)}</span>",
+                         "<p class=muted>Прибуткові лише за ціною, до якої продавці навряд чи опустяться за добу "
+                         f"({fill.PCT[fill.LOW]}). У канал не потрапляють.</p>" + _unlikely(unlikely)) if unlikely else "")
                 + _more(f"Майже пройшли <span class=dim>{len(near)}</span>", _near_rows(near[:15]))
                 + (_more(f"Ризиковий напрям між майданчиками <span class=dim>{len(risky)}</span>",
                          "<p class=muted>YES Kalshi + NO Polymarket: торкання лише на Binance програє обидві ноги. "

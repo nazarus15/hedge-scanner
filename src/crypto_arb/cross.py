@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from . import fees
+from . import fees, fill
 from .config import Config
 from .engine import (
     bet_fee_rate,
@@ -21,6 +21,7 @@ from .engine import (
     limit_cap,
     limit_price,
     pick_execution,
+    rank,
     sync_contract,
 )
 from .models import Contract, ExitRule, Leg, Level, Opportunity, safe_cross
@@ -120,7 +121,7 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
     (one_limit), sized by the volume offered at the best asks (the flow that can fill the limit)."""
     if yes_c.mult != 1.0:          # a "which first" synthetic is a NO only: its YES cannot be bought
         return None
-    leg_exec = None
+    leg_exec, chance = None, ""
     if execution == "maker":
         f = cfg.filters
         legs = one_limit(yes_c, no_c, f)
@@ -142,6 +143,7 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
         fy = fees.bet_fee_maker(yes_c.venue, n, ly) if y_lim else bet_fee_total(yes_c, n, ly)
         fn = fees.bet_fee_maker(no_c.venue, n, ln) if n_lim else bet_fee_total(no_c, n, ln)
         leg_exec = {"bet": "limit" if y_lim else "market", "opt": "limit" if n_lim else "market"}
+        chance = fill.of_limit(yes_c, ly, yes_c.yes_ask) if y_lim else fill.of_limit(no_c, ln, no_c.no_ask)
     else:
         n = walk(yes_asks, no_asks, bet_fee_rate(yes_c), bet_fee_rate(no_c), cfg.cross_min_profit,
                  cfg.filters.max_capital_usd)
@@ -177,6 +179,7 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
         notes=notes,
         book_bet=[[x.price, x.size] for x in yes_asks[:15]],
         book_opt=[[x.price, x.size] for x in no_asks[:15]], execution=execution, leg_exec=leg_exec,
+        fill=chance,
     )
 
 
@@ -204,7 +207,7 @@ def cross_venue(contracts: list[Contract], venues, cfg: Config, now: datetime) -
     best: dict[tuple, Opportunity] = {}
     for o in out:
         k = (ks_key(o), o.contract.venue)
-        if k not in best or o.apr > best[k].apr:
+        if k not in best or rank(o) > rank(best[k]):
             best[k] = o
     return sorted(best.values(), key=lambda o: -o.apr)
 

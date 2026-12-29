@@ -9,7 +9,7 @@ from html import escape, unescape
 
 from hedge_scanner.notify import send_telegram
 
-from . import scenarios, storage
+from . import fill, scenarios, storage
 from .config import Config
 from .models import TOUCH_DOWN, Opportunity, option_url, safe_cross, safe_url
 
@@ -108,6 +108,8 @@ def warnings(o: Opportunity) -> list[str]:
     out = []
     if limit_only(o):
         out.append("за ринком зараз збиток: прибуток лише якщо виконається лімітка")
+    if o.fill:
+        out.append(f"шанс, що лімітка виконається за добу: {fill.UA[o.fill]} ({fill.PCT[o.fill]}, оцінка)")
     if o.uncovered_days > 0:
         out.append(f"опціон спливає раніше за ставку: останні {o.uncovered_days * 24:.0f} год без захисту "
                    f"(шанс торкання {o.uncovered_prob:.1%})")

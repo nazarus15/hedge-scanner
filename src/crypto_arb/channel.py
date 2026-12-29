@@ -18,7 +18,7 @@ from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import storage
+from . import fill, storage
 from .alerts import MANUAL, PAGE, _money, _rate, format_opportunity, limit_only, title
 from .models import Opportunity, safe_cross
 
@@ -112,10 +112,11 @@ def outages(db, health: dict, now: datetime) -> list[str]:
 # ---------- what to post ----------
 
 def openable(res) -> list[Opportunity]:
-    """Deals that pass the filters now — the same set the page lists in its main tables, best APR first."""
+    """Deals that pass the filters now — the same set the page lists in its main tables, best APR first.
+    A limit that will hardly fill (fill.LOW) stays in a folded list of the page and is not posted."""
     cross = [o for o in res.cross if safe_cross(o.contract, o.other_contract)]
     extra = getattr(res, "digital", []) + getattr(res, "ladder", [])
-    return sorted(res.opportunities + cross + extra, key=lambda o: -o.apr)
+    return sorted((o for o in res.opportunities + cross + extra if o.fill != fill.LOW), key=lambda o: -o.apr)
 
 
 GROUPS = [("reverse_hedge", "🛡 Хедж ставка + опціон"), ("cross_venue", "🔀 Між майданчиками"),
@@ -144,6 +145,8 @@ def one_line(o: Opportunity) -> str:
         line += f" · ⚠️ останні {o.uncovered_days * 24:.0f} год без захисту"
     if limit_only(o):
         line += " · ⏳ лімітом"
+    if o.fill:
+        line += f" · шанс ліміту {fill.UA[o.fill]}"
     return f"{HOT} {line}" if hot(o) else line
 
 
