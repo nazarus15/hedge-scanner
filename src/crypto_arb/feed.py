@@ -124,10 +124,12 @@ def push(feed: dict, repo_url: str, branch: str = FEED_BRANCH) -> None:
     tmp = Path(tempfile.mkdtemp(prefix="arbfeed-"))
     try:
         (tmp / "feed.json").write_text(json.dumps(feed, default=_ser), encoding="utf-8")
+        (tmp / "relay").mkdir()      # no Vercel build (the relay project) for this branch
+        (tmp / "relay" / "vercel.json").write_text('{"git": {"deploymentEnabled": false}}\n', encoding="utf-8")
         git = ["git", "-C", str(tmp), "-c", "user.name=hedge-scanner feed",
                "-c", "user.email=feed@users.noreply.github.com"]
         subprocess.run([*git, "init", "-q", "-b", branch], check=True)
-        subprocess.run([*git, "add", "feed.json"], check=True)
+        subprocess.run([*git, "add", "feed.json", "relay"], check=True)
         subprocess.run([*git, "commit", "-qm", f"feed {feed['ts']}"], check=True)
         subprocess.run([*git, "push", "-qf", repo_url, f"HEAD:{branch}"], check=True)
     finally:

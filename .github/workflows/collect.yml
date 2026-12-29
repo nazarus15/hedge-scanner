@@ -172,6 +172,8 @@ jobs:
             if [ -f "data/$f" ]; then cp "data/$f" "$tmp/"; fi
           done
           cd "$tmp"
+          # Vercel (the relay project) builds every pushed branch; this file in a branch switches that off for it
+          mkdir -p relay && echo '{"git": {"deploymentEnabled": false}}' > relay/vercel.json
           git init -q -b data
           git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" \
             add -A
@@ -243,8 +245,9 @@ jobs:
           [ -f "$tmp/posted.json" ] || exit 0
           # message ids for the next scan (it starts only after this whole run: concurrency group `collect`)
           cd "$tmp"
+          mkdir -p relay && echo '{"git": {"deploymentEnabled": false}}' > relay/vercel.json
           git init -q -b posted
-          git add posted.json
+          git add posted.json relay
           git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" commit -qm "posted $(date -u +%FT%TZ)"
           for i in 1 2 3 4; do
             git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" posted && exit 0
