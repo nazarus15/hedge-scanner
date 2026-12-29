@@ -10,10 +10,12 @@ from test_crypto_arb import NOW, FakeVenues, contract
 from test_crypto_arb_futures import _fopp
 from test_crypto_arb_verify import _opp
 
-from crypto_arb import guide, manage, sim, simcfg, storage
+from crypto_arb import guide, manage, scenarios, sim, simcfg, storage
 from crypto_arb.config import Config, Filters, load
 from crypto_arb.engine import scan
+from crypto_arb.pricing import branches, cover
 from crypto_arb.simcfg import Settings, refuse
+from crypto_arb.strategies import STRATEGIES
 
 
 def _two():
@@ -105,3 +107,26 @@ def test_guide_covers_every_venue(tmp_path):
         assert f"id=sec-{v}" in html
     links = [u for v in guide.BETS + guide.OPTIONS for _, u in [*v["links"], ("", v["url"])]]
     assert all(u.startswith("https://") for u in links) and "вручну" in html
+    assert all(f"id=st-{t}" in html for t in simcfg.TYPES)
+
+
+def test_strategy_examples_agree_with_the_scanner_formulas():
+    """The guide's round numbers (no fees) give what pricing / scenarios give for the same deal."""
+    st = {s.key: s for s in STRATEGIES}
+    assert set(st) == set(simcfg.TYPES)
+    res = {k: [round(s.profit(c), 2) for c in s.cases] for k, s in st.items()}
+    q = 1000 / cover("put", 47_000, 45_000)
+    assert q == 0.5 and res["reverse_hedge"] == list(branches(1000, 800, 0, q, 150, 0, 2000, 0, 0))
+    assert res["cross_venue"] == [50, 50] and res["ladder"] == [50, 1050, 50]
+    d = {"contract": {"kind": "touch_down", "level": 45_000, "venue": "polymarket"}, "n": 1000, "q": 0,
+         "capital": 950, "profit_not_touched": 50, "profit_touched": 50, "strategy": "ladder",
+         "other": {"level": 40_000, "venue": "polymarket"}}
+    assert sorted(res["ladder"]) == sorted(x["pnl"] for x in scenarios.of(d))
+    d |= {"strategy": "digital_spread", "q": 1, "option": {"strike": 50_000, "opt_type": "call"},
+          "short": {"strike": 51_000}, "contract": {"kind": "above", "level": 52_000, "venue": "kalshi"}}
+    below, above, both = scenarios.of(d)
+    assert res["digital_spread"] == [below["pnl"], both["hi"], above["pnl"]] == [50, 1050, 50]
+    assert res["mirror_hedge"] == [50, 350, -150] and res["futures_hedge"] == [150, 0, -400]
+    # an arbitrage never loses in any outcome shown; each risky one shows a loss
+    for s in STRATEGIES:
+        assert (min(s.profit(c) for c in s.cases) < 0) is s.risky

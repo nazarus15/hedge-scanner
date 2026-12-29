@@ -9,7 +9,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 
-from . import nav
+from . import nav, strategies
 
 CHECKED = "29.12.2026"
 
@@ -241,17 +241,18 @@ def page(db=None) -> str:
     size = ("<tr>" + "".join(f"<th{' class=l' if not x else ''}>{x or 'Біржа'}</th>" for x in head) + "</tr>"
             + "".join("<tr>" + "".join(f"<td{' class=l' if i == 0 else ''}>{x}</td>" for i, x in enumerate(r))
                       + "</tr>" for r in rows))
-    sections = [("sec-flow", "Порядок угоди", None), *((f"sec-{v['id']}", v["name"], None) for v in BETS + OPTIONS),
+    sections = [("sec-strat", "Стратегії", None), ("sec-flow", "Порядок угоди", None), *((f"sec-{v['id']}", v["name"], None) for v in BETS + OPTIONS),
                 ("sec-size", "Мінімальні розміри", None), ("sec-words", "Словник", None)]
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Гайд · Crypto arb</title>
-{FONTS}<style>{BASE}{nav.CSS}{CSS}</style><script>{nav.JS}</script></head><body>
+{FONTS}<style>{BASE}{nav.CSS}{CSS}{strategies.CSS}</style><script>{nav.JS}</script></head><body>
 {nav.bar("guide", nav.counts(db) if db is not None else None)}{nav.sections(sections)}
-<main><h2 class=ptitle>Гайд: як поставити угоду на кожній платформі</h2>
-<p class=g-lead>Угода складається з двох частин: ставки (Polymarket або Kalshi) та опціону на одній із чотирьох бірж.
-Обери платформу, щоб побачити кроки, комісії та офіційні посилання.</p>
-<div class=g-pick>{pick}</div>
+<main><h2 class=ptitle>Гайд: стратегії та платформи</h2>
+<p class=g-lead>Угода завжди має дві частини, які страхують одна одну: ставку (Polymarket або Kalshi) і опціон або другу ставку.
+Спершу прочитай, як працюють стратегії, далі — кроки на кожній платформі.</p>
+{strategies.html()}
 <section id=sec-flow><h2>Порядок угоди</h2><ol class=g-flow>{flow}</ol></section>
+<section id=sec-venues><h2>Платформи</h2><div class=g-pick>{pick}</div></section>
 {"".join(_venue(v) for v in BETS)}
 {"".join(_venue(v) for v in OPTIONS)}
 <section id=sec-size><h2>Мінімальний розмір опціону, у монетах</h2><div class=tbl><table>{size}</table></div>
