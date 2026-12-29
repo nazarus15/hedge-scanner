@@ -85,7 +85,7 @@ CSS = """
 body{padding-top:0}
 .topnav{position:sticky;top:0;z-index:50;background:rgba(10,13,19,.82);backdrop-filter:saturate(1.4) blur(12px);
 -webkit-backdrop-filter:saturate(1.4) blur(12px);border-bottom:1px solid var(--line)}
-.topnav .in{max-width:1320px;margin:0 auto;padding:0 20px;height:56px;display:flex;align-items:center;gap:18px}
+.topnav .in{max-width:1900px;margin:0 auto;padding:0 28px;height:56px;display:flex;align-items:center;gap:18px}
 .brand{display:flex;align-items:center;gap:8px;color:var(--fg);font-weight:700;font-size:15px;letter-spacing:-.01em;
 white-space:nowrap}.brand:hover{text-decoration:none}
 .logo{display:grid;place-items:center;width:26px;height:26px;border-radius:8px;background:var(--accbg);color:var(--acc);
@@ -107,7 +107,7 @@ font-size:11px;font-weight:700;display:inline-grid;place-items:center}
 .ext:hover{background:var(--panel2);color:var(--fg);text-decoration:none}
 .secnav{position:sticky;top:56px;z-index:40;background:rgba(10,13,19,.9);backdrop-filter:blur(10px);
 -webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-.secnav .in{max-width:1320px;margin:0 auto;padding:8px 20px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.secnav .in{max-width:1900px;margin:0 auto;padding:8px 28px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
 .secnav .in::-webkit-scrollbar{display:none}
 .secnav a{flex:none;padding:5px 11px;border-radius:999px;border:1px solid var(--line);color:var(--mute);font-size:13px;
 white-space:nowrap}.secnav a span{color:var(--dim);font-weight:600;margin-left:2px}
@@ -133,9 +133,18 @@ letter-spacing:.05em;color:var(--mute);font-weight:500}
 .mob .tbl td:empty,.mob .tbl td.tg{display:none}
 .mob .tbl tr.det{display:block;margin-top:-6px}.mob .tbl tr.det[hidden]{display:none}
 .mob .tbl tr.det>td{display:block}
+.mob .detin{width:auto;position:static}
+.mob .tbl .book table{display:table;width:100%}.mob .tbl .book tbody{display:table-row-group}
+.mob .tbl .book tr,.mob .tbl .book tr:has(>th){display:table-row;background:none;border:0;padding:0}
+.mob .tbl .book tr>th,.mob .tbl .book tr>td,.mob .tbl .book tr>td:first-child{display:table-cell;padding:4px 2px;text-align:right;
+font-size:10.5px;white-space:nowrap;letter-spacing:0;border-bottom:1px solid var(--line)}
+.mob .tbl .book tr:not(.ours)>:nth-child(6){display:none}.mob .tbl .book tr>th{font-size:9px;text-transform:none}.mob .tbl .book{padding:6px}
+.mob .tbl .book tr.take td{background:var(--take)}.mob .tbl .book tr.part td{background:var(--part)}.mob .tbl .book tr.ours td{background:var(--ours)}
 .mob .kpis{grid-template-columns:1fr 1fr}
 .mob main img,.mob main svg,.mob main pre{max-width:100%}
 .mob .au-grid{grid-template-columns:1fr 1fr}
+@media (min-width:761px) and (max-width:1000px){.topnav .in{gap:8px;padding:0 14px}.tabsm .t{padding:0 7px;gap:5px}
+.brand span:last-child,.ext .lb,.topnav .right .src{display:none}.topnav .right{gap:5px}}
 @media (max-width:760px){
 .topnav .in{padding:0 12px;height:50px}.secnav{top:50px}.secnav .in{padding:8px 10px}
 .tabsm{display:none}
@@ -156,7 +165,7 @@ function vsw(){const m=document.documentElement.classList.contains('mob');localS
 location.reload()}
 function mobLabels(root){(root||document).querySelectorAll('.tbl table').forEach(t=>{const h=t.querySelector('tr');
 if(!h||!h.querySelector('th'))return;const names=[...h.children].map(x=>x.textContent.trim());
-t.querySelectorAll('tr').forEach(r=>{if(r===h||r.classList.contains('det'))return;let i=0;
+t.querySelectorAll('tr').forEach(r=>{if(r===h||r.classList.contains('det')||r.closest('table')!==t||t.closest('.book'))return;let i=0;
 [...r.children].forEach(c=>{const n=names[i]||'';if(n&&i>0&&!c.dataset.l)c.dataset.l=n;i+=+(c.getAttribute('colspan')||1)})})})}
 addEventListener('DOMContentLoaded',()=>{mobLabels();new MutationObserver(()=>mobLabels()).observe(document.body,
 {childList:true,subtree:true})});

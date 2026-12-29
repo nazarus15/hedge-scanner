@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 CSS = """
-.desk .wide{width:calc(100vw - 56px);max-width:1900px;margin-left:50%;transform:translateX(-50%)}
-.wide .tbl{overflow:visible}
+.wide .tbl{overflow:visible}@media (max-width:1250px){.desk .wide .tbl{overflow-x:auto}}
 .desk .wide table.pos>tbody>tr>td,.desk .wide table.pos>tbody>tr>th{white-space:normal;padding:8px 7px}
 .desk .wide table.pos>tbody>tr>td.n{white-space:nowrap}
 .desk .wide table.pos>tbody>tr>td.l{min-width:190px}
@@ -27,7 +26,7 @@ border-radius:7px;padding:6px 8px;font:13px Inter,sans-serif;color-scheme:dark}
 .fsum b.bad{color:var(--bad)}
 .setbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);
 border-radius:12px;padding:12px 16px;margin:12px 0}.setbar .btn{margin:0}.setbar .t{flex:1;min-width:220px}
-.setbar .chips{margin-top:6px}
+.setbar .chips{margin-top:6px}.setbar .chip{white-space:normal}
 #modal>div.sset{max-width:760px;max-height:calc(100vh - 40px);overflow:auto;padding:0}
 .sset .hd,.sset .ft{position:sticky;background:var(--panel);z-index:2;padding:14px 20px;display:flex;gap:10px;align-items:center}
 .sset .hd{top:0;border-bottom:1px solid var(--line);justify-content:space-between}.sset .hd h3{margin:0;font-size:17px}

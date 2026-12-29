@@ -23,7 +23,7 @@ CSS = """
 *{box-sizing:border-box}
 body{font:13px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);
 color:var(--fg);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1,"cv11" 1}
-main{max-width:1320px;margin:0 auto;padding:20px 20px 48px}
+main{max-width:1900px;margin:0 auto;padding:20px 28px 48px}
 .mono,code{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:12px}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 .muted,small{color:var(--mute)}.dim{color:var(--dim)}
@@ -49,7 +49,9 @@ section{margin-top:22px}
 h2{font-size:14px;font-weight:600;margin:0 0 8px;display:flex;align-items:baseline;gap:10px}
 h2 .n{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:0 7px;font-size:12px;
 color:var(--fg)}h2 small{font-weight:400}
-.tbl{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.tbl{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow-x:auto;container-type:inline-size}
+/* an opened deal is as wide as the visible frame, never as wide as its longest order book */
+.detin{width:calc(100cqw - 32px);position:sticky;left:16px}
 table{border-collapse:collapse;width:100%}
 th[onclick]{cursor:pointer}th[onclick]:hover{color:var(--fg)}
 th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.05em;text-align:right;
@@ -87,9 +89,9 @@ border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:va
 @media(max-width:800px){.kvs{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
 .cp{font:inherit;font-size:12px;cursor:pointer;background:var(--panel2);color:var(--fg);border:1px solid var(--line);
 border-radius:6px;padding:3px 10px;margin-bottom:10px}
-.books{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
-.book{flex:1 1 300px;min-width:260px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel)}
-.book h4{margin:0 0 4px;font-size:12px;font-weight:600}.book td,.book th{padding:3px 6px;font-size:12px}
+.books{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,435px),1fr));gap:10px;margin-top:10px;align-items:start}
+.book{min-width:0;overflow-x:auto;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel)}
+.book h4{margin:0 0 4px;font-size:12px;font-weight:600}.book td,.book th{padding:3px 4px;font-size:12px}.book th{font-size:10px;letter-spacing:0}.book td:nth-child(6){white-space:normal}
 .book th{background:none}h4{font-size:12px;font-weight:600;margin:14px 0 6px;color:var(--mute)}
 tr.take td{background:var(--take)}tr.ours td{background:var(--ours);color:var(--acc);font-weight:600}
 tr.part td{background:var(--part)}
@@ -110,6 +112,8 @@ line-height:1.45;border-left:3px solid var(--dim)}
 ul.checks li.ok{border-left-color:var(--good)}ul.checks li.warn{border-left-color:var(--warn)}
 ul.checks li.risk{border-left-color:var(--bad)}ul.checks li.info{border-left-color:var(--acc,var(--dim))}
 details.cond>summary{cursor:pointer;font-weight:600;margin:10px 0 4px}
+@media (min-width:761px) and (max-width:1250px){.desk .tbl>table>tbody>tr>td,.desk .tbl>table>tbody>tr>th{white-space:normal;padding:7px 6px}
+.desk .tbl>table>tbody>tr.det>td{padding:14px 16px}}
 @media (max-width:760px){main{padding:14px 10px 40px}.kpis{grid-template-columns:repeat(2,1fr)}
 td,th{padding:7px 8px}.hide-s{display:none}.kpi .v{font-size:18px}.kpi{padding:10px}h1{font-size:16px}}
 """
@@ -330,7 +334,7 @@ def _cross_detail(o: dict) -> str:
 def _row(cells: str, detail: str, ncols: int, anchor: str = "") -> str:
     rid = f" id={escape(anchor)}" if anchor else ""
     return (f"<tr class=row{rid} onclick='tg(this,event)'>{cells}<td class=tg>▸</td></tr>"
-            f"<tr class=det hidden><td colspan={ncols + 1}>{detail}</td></tr>")
+            f"<tr class=det hidden><td colspan={ncols + 1}><div class=detin>{detail}</div></td></tr>")
 
 
 VENUE = {"polymarket": "Polymarket", "kalshi": "Kalshi", "deribit": "Deribit", "okx": "OKX",
@@ -412,9 +416,9 @@ def _trow(o: dict, cells: str, steps: list[str], detail: str, ncols: int) -> str
     return (f"<tr class=row id={escape(anchor)} data-c='{escape(o['coin'])}' "
             f"data-plan='{escape(head + chr(10) + unescape(plain), quote=True)}' onclick='tg(this,event)'>"
             f"{cells}<td class=tg>▸</td></tr>"
-            f"<tr class=det hidden><td colspan={ncols + 1}><ol class=steps>{lis}</ol>"
+            f"<tr class=det hidden><td colspan={ncols + 1}><div class=detin><ol class=steps>{lis}</ol>"
             f"<button class=cp onclick='cp(this)'>Копіювати план</button>{_enter(anchor)}{scenarios.html(o)}{_conditions(o)}{detail}"
-            "</td></tr>")
+            "</div></td></tr>")
 
 
 _CTX: dict = {"rules": {}, "spots": {}}      # set by render(): rules texts by contract key, spots

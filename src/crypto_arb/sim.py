@@ -164,7 +164,7 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
             f"<td>{_ts(r['opened'])}</td>" + ("" if live else f"<td>{_ts(r['closed'])}</td>")
             + f"<td>{_ts(c['window_end'])}<div class=sub>{'' if left <= 0 else f'{left:.1f} дн'}</div></td>"
             f"<td>{escape(shown)}</td><td class=n>${p['capital']:,.0f}</td>{plan}{tail}<td class=tg>▸</td></tr>"
-            f"<tr class=det hidden><td colspan={len(OPEN_COLS if live else CLOSED_COLS) + 1}>{detail}</td></tr>")
+            f"<tr class=det hidden><td colspan={len(OPEN_COLS if live else CLOSED_COLS) + 1}><div class=detin>{detail}</div></td></tr>")
 
 
 def _checked(r, v: dict | None) -> str:
@@ -330,7 +330,7 @@ def _futures_rows(fs: list[dict]) -> str:
                     f"<td>{_ts(c['window_end'])}<div class=sub>{o['days']:.1f} дн</div></td>"
                     f"<td>{bv:.0%} / {iv:.0%}</td><td>${o['capital']:,.0f}</td>"
                     f"<td class=bad>{_usd(o['profit_not_touched'])}</td><td>{_usd(o['profit_touched'])}</td>"
-                    f"<td class=tg>▸</td></tr><tr class=det hidden><td colspan=7>{detail}</td></tr>")
+                    f"<td class=tg>▸</td></tr><tr class=det hidden><td colspan=7><div class=detin>{detail}</div></td></tr>")
     head = ("<tr><th class=l>Угода</th><th>Дедлайн</th><th title='рух у ставці / IV опціонів'>Рух / IV</th>"
             "<th>Капітал з маржею</th><th>Ціна стоїть</th><th>Торкн.</th><th></th></tr>")
     return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>"
@@ -357,7 +357,7 @@ def _mirror_rows(ms: list[dict]) -> str:
                     f"<td>{_ts(c['window_end'])}<div class=sub>{o['days']:.1f} дн</div></td>"
                     f"<td>${o['capital']:,.0f}</td><td class=good>{_usd(o['profit_not_touched'])}</td>"
                     f"<td>{_usd(o['profit_touched'])}</td><td>{o['apr']:.0%}</td><td class=tg>▸</td></tr>"
-                    f"<tr class=det hidden><td colspan=7>{detail}</td></tr>")
+                    f"<tr class=det hidden><td colspan=7><div class=detin>{detail}</div></td></tr>")
     head = ("<tr><th class=l>Угода</th><th>Дедлайн</th><th>Капітал з маржею</th><th>Не торкн.</th>"
             "<th>Торкн. (гірше)</th><th>APR</th><th></th></tr>")
     return f"<div class=tbl><table>{head}{''.join(rows)}</table></div>"

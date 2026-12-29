@@ -116,3 +116,11 @@ def test_page_is_never_reloaded_on_a_timer():
     assert live.PAGE.count("location.reload") == 1 and "dataset.v!==" in live.PAGE
     assert "window.secSpy" in nav.JS
     assert live.version("a") != live.version("b")
+
+
+def test_an_opened_deal_keeps_to_the_frame():
+    """29.12 (owner): order books ran out of their boxes; on a phone their rows had wrong labels."""
+    assert ".detin{width:calc(100cqw - 32px)" in export.CSS and "container-type:inline-size" in export.CSS
+    row = export._row("<td>x</td>", "BOOKS", 1)
+    assert "<div class=detin>BOOKS</div></td></tr>" in row
+    assert "r.closest('table')!==t" in nav.JS and ".mob .detin{width:auto" in nav.CSS
