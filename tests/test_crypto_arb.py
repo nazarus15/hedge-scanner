@@ -43,6 +43,7 @@ from crypto_arb.models import (
     safe_cross,
 )
 from crypto_arb.pricing import bs_price, touch_prob
+from crypto_arb.simcfg import Settings
 
 FX = Path(__file__).parent / "fixtures" / "arb"
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -1031,7 +1032,7 @@ def test_scanner_positions_keep_away_from_the_barrier_and_spread_out(tmp_path):
     ids = [paper.open(other(k), NOW) for k in (64000, 65000, 66000)]
     assert ids[0] and ids[1] and ids[2] is None
     deals = [other(k) for k in (63000, 64000, 65000)]
-    assert len(sim.open_all(db, deals, NOW, max_days=400)) == 2
+    assert len(sim.auto_open(db, deals, NOW, Settings())) == 2
 
 
 def test_unfilled_position_renders_everywhere(tmp_path):
@@ -1041,7 +1042,7 @@ def test_unfilled_position_renders_everywhere(tmp_path):
     c, o = contract(yes_bid=0.13, yes_ask=0.15), option(ask=900, bid=850)
     opp, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, F0, NOW, "maker")
     db = storage.connect(tmp_path / "a.db")
-    pid = sim.open_all(db, [opp], NOW, max_days=400)[0]
+    pid = sim.auto_open(db, [opp], NOW, Settings())[0]
 
     class Gone:
         contracts, options, spots = [contract(yes_bid=0.04, yes_ask=0.05)], [o], {"BTC": 60000.0}

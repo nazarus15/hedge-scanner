@@ -11,7 +11,7 @@ import json
 import math
 from datetime import datetime
 
-from . import storage, tracking
+from . import simcfg, storage, tracking
 from .execution import PaperExecutor, scale_plan
 
 
@@ -181,6 +181,8 @@ def apply_one(db, a: dict, now: datetime) -> tuple[str, str]:
             db, a["anchor"], now, _f(a.get("amount")), _f(a.get("bet")), _f(a.get("opt")), cid=a.get("cid")
         )
         return str(pid), text
+    if kind == "sim_settings":
+        return "sim", simcfg.save(db, a.get("settings"))
     if not ref:
         raise Refused("дія без позиції")
     if kind == "amount":

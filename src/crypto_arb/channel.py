@@ -1,4 +1,4 @@
-"""Telegram channel: hourly digest of every deal that can be opened now + a post for each new deal.
+"""Telegram channel: a post for each new deal, a reply to it when the deal stops passing, an hourly digest.
 
 Runs inside every scan (GitHub Actions, every 5 min). Needs the bot token (TELEGRAM_BOT_TOKEN, a
 repository secret) and the bot added to the channel as an administrator allowed to post. The channel is
@@ -29,6 +29,10 @@ MAX_NEW_PER_RUN = 8
 KYIV = ZoneInfo("Europe/Kyiv")
 QUIET = (0, 7)              # Kyiv hours without single posts; the digest only every 3 h
 QUIET_DIGEST_MIN = 180.0
+GONE_AFTER_MIN = 15.0       # a deal missing this long is "gone"; a shorter gap is not worth two posts
+FORGET_H = 48               # a deal gone this long and back is a new one (no reply to its old post)
+MAX_TRIES = 3
+DIGEST_TOL = 0.20           # a profit that moved less than this does not make a digest "changed"
 DOWN_ALERT_MIN = 30.0       # a source that fails this long gets one post (and one when it is back)
 
 
@@ -37,20 +41,50 @@ def quiet(now: datetime) -> bool:
     return QUIET[0] <= h < QUIET[1]
 
 
-def gone(db, deals: list[Opportunity]) -> list[str]:
-    """Lines of the deals announced in the channel ("🆕") that no longer pass (state kept in meta)."""
-    announced = json.loads(storage.meta_get(db, "announced") or "{}")
-    cur = {o.key for o in deals}
-    out = [line for k, line in announced.items() if k not in cur]
-    storage.meta_set(db, "announced", json.dumps({k: v for k, v in announced.items() if k in cur},
-                                                 ensure_ascii=False))
+# ---------- what the channel already knows about each deal ----------
+#
+# meta `posts`: {deal key: {ref, line, seen, state, msg, tries}}. States:
+#   queued  handed to the job `post`, not confirmed yet     live  the post is in the channel (msg = its id)
+#   known   open at the channel's very first run: never posted alone      gone  "no longer passes" was posted
+#   retry   the post failed: sent again by the next scan
+
+def load_posts(db) -> dict[str, dict]:
+    return json.loads(storage.meta_get(db, "posts") or "{}")
+
+
+def save_posts(db, posts: dict[str, dict]) -> None:
+    storage.meta_set(db, "posts", json.dumps(posts, ensure_ascii=False))
+
+
+def delivered(db, report: dict) -> list[str]:
+    """Match the queued posts with the report of the job `post` (outbox.py). A post that did not reach the
+    channel is marked `retry`. Returns log lines."""
+    posts, out = load_posts(db), []
+    sent = report.get("sent") or {}
+    for p in posts.values():
+        if p["state"] != "queued":
+            continue
+        if p["ref"] in sent:
+            p.update(state="live", msg=sent[p["ref"]], tries=0)
+        else:                       # refused, or the job never got to it
+            p["tries"] = p.get("tries", 0) + 1
+            p["state"] = "retry" if p["tries"] < MAX_TRIES else "known"
+            out.append(f"post not delivered (try {p['tries']}): {p['ref']}")
+    save_posts(db, posts)
     return out
 
 
-def announce(db, o: Opportunity) -> None:
-    announced = json.loads(storage.meta_get(db, "announced") or "{}")
-    announced[o.key] = one_line(o)
-    storage.meta_set(db, "announced", json.dumps(announced, ensure_ascii=False))
+def _down(key: str, health: dict) -> bool:
+    """A source of the deal is failing: its absence from the scan says nothing."""
+    return any(not h.get("ok", True) and f"{v}:" in key for v, h in health.items())
+
+
+def same_digest(prev: dict | None, cur: dict) -> bool:
+    """The same deals with the same flags and about the same profit (within DIGEST_TOL)."""
+    if prev is None or prev.keys() != cur.keys():
+        return False
+    return all(prev[k][1] == v[1] and abs(prev[k][0] - v[0]) <= DIGEST_TOL * max(abs(prev[k][0]), 1.0)
+               for k, v in cur.items())
 
 
 def outages(db, health: dict, now: datetime) -> list[str]:
@@ -137,22 +171,6 @@ def digest(deals: list[Opportunity], now: datetime) -> list[str]:
     return msgs
 
 
-def new_deals(db, deals: list[Opportunity], now: datetime, window_min: float) -> list[Opportunity]:
-    """Deals not seen during the last window_min minutes; every current deal is marked as seen."""
-    fresh = []
-    cutoff = now - timedelta(minutes=window_min)
-    for o in deals:
-        r = db.execute("SELECT last_seen FROM channel_seen WHERE key = ?", (o.key,)).fetchone()
-        if r is None or datetime.fromisoformat(r["last_seen"]) < cutoff:
-            fresh.append(o)
-    for o in deals:
-        db.execute("INSERT INTO channel_seen(key, first_seen, last_seen) VALUES (?,?,?) "
-                   "ON CONFLICT(key) DO UPDATE SET last_seen = excluded.last_seen",
-                   (o.key, storage.iso(now), storage.iso(now)))
-    db.commit()
-    return fresh
-
-
 # ---------- Telegram ----------
 
 class Telegram:
@@ -197,13 +215,19 @@ class Telegram:
                 return str(chat["id"])
         return None
 
-    def send(self, text: str) -> bool:
+    def send(self, text: str, ref: str | None = None, reply_to: int | None = None) -> bool:
+        """Post `text`, as a reply when reply_to is given. last_id: id of the (first) message, if known."""
+        self.last_id: int | None = None
         if not self.token or not self.channel:
             print(f"[channel] {text}")
             return False
-        for part in split_message(text):     # Telegram refuses a message over 4,096 characters whole
-            self.call("sendMessage", chat_id=self.channel, text=part, parse_mode="HTML",
-                      disable_web_page_preview=True)
+        for i, part in enumerate(split_message(text)):   # over 4,096 characters Telegram refuses it whole
+            kw = ({"reply_parameters": {"message_id": reply_to, "allow_sending_without_reply": True}}
+                  if reply_to and i == 0 else {})
+            r = self.call("sendMessage", chat_id=self.channel, text=part, parse_mode="HTML",
+                          disable_web_page_preview=True, **kw)
+            if i == 0 and isinstance(r, dict):
+                self.last_id = r.get("message_id")
             time.sleep(1.0)        # channels: stay far below 20 messages per minute
         return True
 
@@ -232,13 +256,16 @@ class Outbox(Telegram):
 
     def __init__(self, tg: Telegram):
         super().__init__(tg.token, tg.channel, tg._http)
-        self.messages: list[str] = []
+        self.messages: list[dict] = []
 
-    def send(self, text: str) -> bool:
+    def send(self, text: str, ref: str | None = None, reply_to: int | None = None) -> bool:
+        self.last_id = None          # known after the job `post` (delivered)
         if not self.token or not self.channel:
             print(f"[channel] {text}")
             return False
-        self.messages.extend(split_message(text))
+        parts = [{"text": x, "ref": None, "reply_to": None} for x in split_message(text)]
+        parts[0].update(ref=ref, reply_to=reply_to)
+        self.messages += parts
         return True
 
     def write(self, path: str) -> None:
@@ -262,45 +289,98 @@ def resolve(db, configured: str | None, http=None) -> Telegram:
     return tg
 
 
-def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
-        new_window_min: float = 120.0) -> dict:
-    """Post new deals now and the digest when due. First run: remember the current deals silently."""
-    deals = openable(res)
-    live = bool(tg.token and tg.channel)
-    # until the bot can post, only the "seen" table is kept: the first real post is the digest
-    first = not live or storage.meta_get(db, "channel_started") is None
-    fresh = new_deals(db, deals, now, new_window_min)
-    posted = {"new": 0, "digest": 0}
-    if first:
-        if live:
-            storage.meta_set(db, "channel_started", storage.iso(now))
-        fresh = []
-    gone_lines = gone(db, deals)
-    hush = quiet(now)
-    if hush:
-        fresh = []          # night in Kyiv: the morning digest lists them
+def _post_new(db, posts: dict, deals: list[Opportunity], now: datetime, tg: Telegram) -> int:
+    """A post for every open deal the channel has not been told about; one that came back replies to its
+    old post. What does not fit into this scan (MAX_NEW_PER_RUN) goes out with the next one."""
     from .bot import TRADE
 
-    enter = f"{TRADE}#/d/"
-    for o in fresh[:MAX_NEW_PER_RUN]:
-        if tg.send(headline(o) + "\n\n" + format_opportunity(o, enter)):
-            posted["new"] += 1
-            announce(db, o)
-    if len(fresh) > MAX_NEW_PER_RUN:
-        tg.send(f"…і ще {len(fresh) - MAX_NEW_PER_RUN} нових — <a href=\"{PAGE}\">на сайті</a>")
-    if gone_lines and not first and not hush:
-        tg.send("⌛ <b>Більше не проходять</b>\n\n" + "\n".join(f"• {x}" for x in gone_lines[:15]))
-        posted["gone"] = len(gone_lines)
+    n = 0
+    for o in deals:
+        p = posts.get(o.key)
+        if p and p["state"] not in ("gone", "retry"):
+            continue
+        if n >= MAX_NEW_PER_RUN:
+            break
+        back = bool(p) and p["state"] == "gone"
+        head = headline(o).replace("🆕 Нова зв'язка", "🔁 Знову проходить") if back else headline(o)
+        ref = f"{o.anchor}@{storage.iso(now)}"
+        if not tg.send(head + "\n\n" + format_opportunity(o, f"{TRADE}#/d/"), ref=ref,
+                       reply_to=p.get("msg") if back else None):
+            continue
+        posts[o.key] = {"ref": ref, "line": one_line(o), "seen": storage.iso(now), "msg": tg.last_id,
+                        "state": "live" if tg.last_id else "queued", "tries": (p or {}).get("tries", 0)}
+        n += 1
+    return n
+
+
+def _post_gone(posts: dict, now: datetime, tg: Telegram, health: dict, after_min: float) -> int:
+    """'No longer passes' as a reply to the deal's own post, once it has been missing for after_min."""
+    n = 0
+    for k, p in list(posts.items()):
+        missing = now - datetime.fromisoformat(p["seen"])
+        if missing < timedelta(minutes=after_min) or _down(k, health):
+            continue
+        if p["state"] in ("known", "retry"):         # never posted alone: nothing to close
+            del posts[k]
+        elif p["state"] == "gone":
+            if missing > timedelta(hours=FORGET_H):
+                del posts[k]
+        elif n < MAX_NEW_PER_RUN and tg.send(f"⌛ <b>Більше не проходить</b>\n{p['line']}",
+                                             reply_to=p.get("msg")):
+            p["state"] = "gone"
+            n += 1
+    return n
+
+
+def run(db, res, now: datetime, tg: Telegram, digest_every_min: float = 60.0,
+        gone_after_min: float = GONE_AFTER_MIN) -> dict:
+    """Post new deals, deals that stopped passing (as replies), outages, and the digest when it is due and
+    says something new. First run: the digest only, the deals open now are remembered silently."""
+    deals = openable(res)
+    health = getattr(res, "health", {}) or {}
+    posted = {"new": 0, "digest": 0}
+    live = bool(tg.token and tg.channel)
+    first = not live or storage.meta_get(db, "channel_started") is None
+    posts = load_posts(db)
+    hush = quiet(now)               # night in Kyiv: what is still open in the morning is posted then
+    if live:
+        for o in deals:
+            if o.key in posts and posts[o.key]["state"] != "gone":
+                posts[o.key]["seen"] = storage.iso(now)
+        if first:
+            storage.meta_set(db, "channel_started", storage.iso(now))
+            for o in deals:
+                posts[o.key] = {"ref": "", "line": one_line(o), "seen": storage.iso(now), "msg": None,
+                                "state": "known"}
+        elif not hush:
+            try:
+                posted["new"] = _post_new(db, posts, deals, now, tg)
+                n = _post_gone(posts, now, tg, health, gone_after_min)
+                if n:
+                    posted["gone"] = n
+            finally:                # a failed call must not repeat the posts already sent
+                save_posts(db, posts)
+        save_posts(db, posts)
     if not hush:
-        for m in outages(db, getattr(res, "health", {}) or {}, now):
+        for m in outages(db, health, now):
             tg.send(m)
             posted["outage"] = posted.get("outage", 0) + 1
+    if sum(posted.values()):
+        storage.meta_set(db, "posted_since_digest", "1")
     every = QUIET_DIGEST_MIN if hush else digest_every_min
     last = storage.meta_get(db, "last_digest")
     if first or last is None or now - datetime.fromisoformat(last) >= timedelta(minutes=every - 5):
-        for m in digest(deals, now):
-            tg.send(m)
-            posted["digest"] += 1
+        cur = {o.key: [round(o.min_profit, 2), hot(o)] for o in deals}
+        prev = json.loads(storage.meta_get(db, "digest_state") or "null")
+        if not first and not storage.meta_get(db, "posted_since_digest") and same_digest(prev, cur):
+            posted["digest_skipped"] = 1        # the channel's last message already says this
+        else:
+            for m in digest(deals, now):
+                tg.send(m)
+                posted["digest"] += 1
+            if live:
+                storage.meta_set(db, "digest_state", json.dumps(cur))
+                storage.meta_set(db, "posted_since_digest", "")
         if live:
             storage.meta_set(db, "last_digest", storage.iso(now))
     return posted

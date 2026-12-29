@@ -590,7 +590,8 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     gaps: list[dict] = []
     digital: list[Opportunity] = []
     for coin, spec in cfg.coins.items():
-        contracts = venues.contracts(coin, spec, res.health)
+        far = now + timedelta(days=f.max_days_left)
+        contracts = [c for c in venues.contracts(coin, spec, res.health) if c.window_end <= far]
         options = venues.options(coin, spec, res.health)
         res.contracts += contracts
         res.options += options

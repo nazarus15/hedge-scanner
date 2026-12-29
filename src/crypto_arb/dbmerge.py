@@ -20,7 +20,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-LIVE_META = ("down:", "down_told:", "announced")   # meta keys whose current value is the live one
+LIVE_META = ("down:", "down_told:", "posts")   # meta keys whose current value is the live one
 
 
 def _cols(db, schema: str, table: str) -> list[str]:

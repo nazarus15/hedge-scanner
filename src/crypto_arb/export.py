@@ -128,7 +128,7 @@ const c=b.dataset.c;document.querySelectorAll('tr.row[data-c]').forEach(r=>{cons
 r.hidden=h;if(h){r.nextElementSibling.hidden=true;r.classList.remove('open')}})}
 addEventListener('DOMContentLoaded',()=>{const id=location.hash.slice(1),r=id&&document.getElementById(id);
 if(r){tg(r);r.scrollIntoView({block:'center'});r.classList.add('hl')}
-setInterval(()=>{if(!document.querySelector('tr.row.open,details.more[open]'))location.reload()},300000)});
+setInterval(()=>{if(!document.querySelector('tr.row.open,details.more[open],#modal:not([hidden])'))location.reload()},300000)});
 """
 
 
@@ -751,7 +751,7 @@ def render(db) -> str:
 
 
 def export(db, out: str | Path) -> Path:
-    from . import sim  # noqa: PLC0415
+    from . import guide, sim  # noqa: PLC0415
     from .trade import write  # noqa: PLC0415
 
     out = Path(out)
@@ -759,4 +759,5 @@ def export(db, out: str | Path) -> Path:
     out.write_text(render(db), encoding="utf-8")
     write(db, out.parent)
     sim.write(db, out.parent)
+    guide.write(db, out.parent)
     return out

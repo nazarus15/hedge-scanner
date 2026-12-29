@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import subprocess
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 from . import storage
 from .config import DEFAULT_CONFIG, Filters, load
@@ -61,7 +63,10 @@ def cmd_scan(a) -> int:
     send = None if a.notify else print
     kw = {"send": send} if send else {}
     alerted = dispatch(db, res.opportunities + res.cross, cfg, now, **kw)
-    paper = PaperExecutor(db, cfg.paper_capital, cfg.sim_early_close, cfg.sim_early_gain)
+    from . import simcfg
+
+    sim_set = simcfg.load(db, cfg)      # the config's defaults or what the owner set on the simulation page
+    paper = PaperExecutor(db, cfg.paper_capital, sim_set.early_close, sim_set.early_gain)
     if cfg.paper_auto_open:
         for o in alerted:
             paper.open(o, now)
@@ -72,15 +77,11 @@ def cmd_scan(a) -> int:
     used = [x for o in res.opportunities + res.cross + res.digital + res.ladder + res.mirror
             for x in (o.contract, o.other_contract) if x is not None]
     storage.save_rules(db, {c.key: c.rules for c in used}, now)
-    if cfg.sim_auto_open:
-        from . import sim
+    from . import sim
 
-        opened = sim.open_all(db, deals, now, cfg.sim_max_days, cfg.sim_capital)
-        print(f"sim: opened {len(opened)} (deals ending within {cfg.sim_max_days:g} days)")
-        mirrors = sim.open_all(db, res.mirror, now, cfg.mirror_max_days, cfg.sim_capital)
-        print(f"sim: mirror opened {len(mirrors)} (risky, ending within {cfg.mirror_max_days:g} days)")
-        fut = sim.open_risky(db, res.futures, now, cfg.futures_max_days)
-        print(f"sim: futures hedge opened {len(fut)} (no arbitrage: YES + perpetual)")
+    for name, found in (("arbitrage", deals), ("mirror", res.mirror), ("futures hedge", res.futures)):
+        opened = sim.auto_open(db, found, now, sim_set)
+        print(f"sim: {name} opened {len(opened)} of {len(found)} (up to {sim_set.days_max:g} days)")
     tg = None
     if a.notify or a.channel:
         from . import bot, channel
@@ -118,7 +119,10 @@ def cmd_scan(a) -> int:
             tg = channel.resolve(db, cfg.channel_id)
             if a.outbox:
                 tg = channel.Outbox(tg)
-            posted = channel.run(db, res, now, tg, cfg.channel_digest_min, cfg.channel_new_window_min)
+            if a.posted and Path(a.posted).exists():
+                for line in channel.delivered(db, json.loads(Path(a.posted).read_text(encoding="utf-8"))):
+                    print(f"channel: {line}")
+            posted = channel.run(db, res, now, tg, cfg.channel_digest_min, cfg.channel_gone_after_min)
             if a.outbox:
                 tg.write(a.outbox)
             print(f"channel: {posted}" + (f" (queued in {a.outbox})" if a.outbox else ""))
@@ -137,7 +141,6 @@ def _repo_url() -> str:
 
 
 def cmd_feed(a) -> int:
-    import json
 
     from .feed import collect, load_contracts, push
     from .http import Http
@@ -149,7 +152,6 @@ def cmd_feed(a) -> int:
     print(f"{datetime.now(UTC):%Y-%m-%d %H:%M} contracts {len(contracts)} options {len(doc['options'])} "
           f"books {len(doc['books'])} health {json.dumps(doc['health'], ensure_ascii=False)}")
     if a.out:
-        from pathlib import Path
 
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(json.dumps(doc, default=str), encoding="utf-8")
@@ -203,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--notify", action="store_true", help="send Telegram (else print alerts)")
     s.add_argument("--channel", action="store_true", help="post the digest / new deals to the channel")
     s.add_argument("--outbox", help="queue the channel posts in this JSON file instead of sending them")
+    s.add_argument("--posted", help="posted.json of the job `post` (branch posted): ids of the sent posts")
     s.add_argument("--actions", help="actions.json of the trade page (branch owner): apply new ones")
     s.add_argument("--feed", default="data/feed.json", help="Bybit/Binance quotes pushed by the owner's PC")
     s.add_argument("--contracts-out", default="data/contracts.json",

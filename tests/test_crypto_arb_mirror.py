@@ -13,6 +13,7 @@ from crypto_arb.config import Config
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.export import render
 from crypto_arb.models import TOUCH_UP
+from crypto_arb.simcfg import Settings
 
 
 def _pair(yes_ask=0.20):
@@ -69,7 +70,7 @@ def test_scan_keeps_mirror_apart(tmp_path):
     assert storage.history(db, 30)[0]["n"] in (0, None)                    # nor in the deal counts
     page = sim.page(db, NOW)
     assert "id=sec-mirror" in page and o.instrument in page and "Сценарії закриття" in page
-    assert sim.open_all(db, res.mirror, NOW, 7.0) and sim.open_all(db, res.mirror, NOW, 7.0) == []
+    assert sim.auto_open(db, res.mirror, NOW, Settings()) and sim.auto_open(db, res.mirror, NOW, Settings()) == []
     off = Config(coins={"BTC": {}}, venues={}, filters=F0, mirror_enabled=False)
     assert scan(off, v, NOW).mirror == []
 

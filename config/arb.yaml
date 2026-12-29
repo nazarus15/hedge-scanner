@@ -72,6 +72,7 @@ filters:
   max_uncovered_days: 0      # no fixed gap (15.12: daily bets hedged by an option expiring 21 h early lost all) ...
   max_uncovered_frac: 0.07   # ... only up to 7 % of the time left (quarterly / yearly bets vs quarterly expiries)
   full_cover_only: true      # 25.12: only options expiring at/after the bet's deadline (false: the 7 % gap above)
+  max_days_left: 400         # bets with a deadline up to this many days ahead
   min_days_left: 0.25        # skip contracts closing within 6 h
   min_option_hours: 6        # the hedge option must live >= 6 h after the entry (15.12: #50 took one expiring in 2 min)
   min_cover_frac: 0.93       # ... and cover >= 93 % of the bet window left
@@ -92,7 +93,7 @@ cross_venue:                 # Polymarket ↔ Kalshi, same coin / direction / le
 channel:                     # Telegram channel posts (bot = TELEGRAM_BOT_TOKEN, must be a channel admin)
   id:                        # "@channel_name" or "-100…"; empty: TELEGRAM_CHANNEL_ID or auto-discovered
   digest_every_min: 60       # all deals that can be opened now
-  new_window_min: 120        # every scan (5 min): post a deal not seen during the last 2 h
+  gone_after_min: 15         # a posted deal missing this long gets the reply "no longer passes"
 
 alerts:
   min_apr: 0.15
@@ -104,8 +105,10 @@ paper:
   capital_usd: 1000          # paper size per position (scaled down from the walked size)
 
 sim:                         # simulation: the scanner "enters" every profitable deal itself (paper, no orders)
+  # defaults: the owner changes them (and more: types, coins, venues, limits) in the settings window of
+  # sim.html, stored in the database (simcfg.py)
   auto_open: true            # every deal the page shows whose bet window ends within max_days
-  max_days: 7
+  max_days: 400
   capital_usd: 0             # 0 = the whole signal (as shown); else this size per deal
   early_close: true          # close early when selling now (bids, minus exit fees) beats the guaranteed plan
   early_min_gain_usd: 0      # ... by more than this
@@ -113,11 +116,10 @@ sim:                         # simulation: the scanner "enters" every profitable
 mirror:                      # mirror hedge: YES + a SOLD option beyond the barrier. Risky (model-based), sim only
   enabled: true
   iv_up: 1.25                # the buyback at the touch is priced with IV x this, as if the touch came now
-  max_days: 7                # the simulation opens mirrors whose bet window ends within this many days
 
 futures_hedge:               # classic hedge (Crypovo "Тест ціни"): YES on the touch + a perpetual toward the barrier.
   enabled: true              # NOT an arbitrage (no movement = the bet is lost): simulation only, to measure it
-  max_days: 45               # bet windows up to this many days
+  max_days: 400              # bet windows up to this many days
   cheap: 0.85                # open when the bet-implied touch vol <= 0.85 x the option IV (movement priced cheap)
   leverage: 5                # perpetual margin = notional / 5, counted in the capital
   capital_usd: 1000          # one simulated deal

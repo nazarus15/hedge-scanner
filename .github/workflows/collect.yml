@@ -113,7 +113,9 @@ jobs:
         run: |
           # what the owner did on the trade page (enter / change / close), applied by this scan
           git fetch -q origin owner 2>/dev/null && git show FETCH_HEAD:actions.json > data/actions.json || echo "[]" > data/actions.json
-          python -m crypto_arb scan --notify --channel --outbox data/outbox.json --actions data/actions.json || echo "::warning::crypto_arb scan failed"
+          # Telegram ids of the posts the previous run sent (job `post`): replies and re-sending what failed
+          git fetch -q --depth 1 origin posted 2>/dev/null && git show FETCH_HEAD:posted.json > data/posted.json || rm -f data/posted.json
+          python -m crypto_arb scan --notify --channel --outbox data/outbox.json --posted data/posted.json --actions data/actions.json || echo "::warning::crypto_arb scan failed"
 
       - name: Tournament collection (hourly)
         env:
@@ -221,8 +223,9 @@ jobs:
     needs: [collect, deploy]
     if: ${{ always() && needs.collect.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         continue-on-error: true       # nothing queued this scan
         with:
@@ -230,21 +233,24 @@ jobs:
       - name: Send queued channel posts
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TOKEN: ${{ github.token }}
         run: |
           [ -f outbox.json ] || { echo "nothing to post"; exit 0; }
-          chat=$(jq -r '.chat_id // empty' outbox.json)
-          n=$(jq '.messages | length' outbox.json)
-          echo "messages: $n"
-          [ -n "$chat" ] && [ -n "$TELEGRAM_BOT_TOKEN" ] && [ "$n" -gt 0 ] || exit 0
-          for i in $(seq 0 $((n - 1))); do
-            body=$(jq -c --argjson i "$i" '{chat_id, text: .messages[$i], parse_mode: "HTML",
-              disable_web_page_preview: true}' outbox.json)
-            # never print the URL: it contains the token
-            ok=$(curl -s -X POST -H 'Content-Type: application/json' -d "$body" \
-              "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" | jq -r '.ok, .description // ""' | paste -sd' ')
-            echo "message $i: $ok"
-            sleep 1
+          [ "$(jq '.messages | length' outbox.json)" -gt 0 ] || { echo "messages: 0"; exit 0; }
+          tmp=$(mktemp -d)
+          git fetch -q --depth 1 origin posted 2>/dev/null && git show FETCH_HEAD:posted.json > "$tmp/posted.json" || rm -f "$tmp/posted.json"
+          PYTHONPATH=src python3 -m crypto_arb.outbox outbox.json "$tmp/posted.json"
+          [ -f "$tmp/posted.json" ] || exit 0
+          # message ids for the next scan (it starts only after this whole run: concurrency group `collect`)
+          cd "$tmp"
+          git init -q -b posted
+          git add posted.json
+          git -c user.name="hedge-scanner bot" -c user.email="actions@users.noreply.github.com" commit -qm "posted $(date -u +%FT%TZ)"
+          for i in 1 2 3 4; do
+            git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" posted && exit 0
+            sleep $((i * 3))
           done
+          echo "::warning::message ids not saved"
 
   # GitHub's cron fires a few times a day for this repo, so every run queues the next one ~5 min after
   # its own start. The `collect` concurrency group keeps one pending run: a cron run and the chain merge

@@ -15,6 +15,7 @@ from crypto_arb.collectors import settle
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.export import render
 from crypto_arb.models import SRC_CF_TRIMMED, TOUCH_DOWN, TOUCH_UP
+from crypto_arb.simcfg import Settings
 
 
 def fx(name):
@@ -308,9 +309,9 @@ def test_verify_cross_and_digital():
 def test_sim_opens_short_deals_once_and_keeps_quiet(tmp_path):
     db = storage.connect(tmp_path / "s.db")
     long_deal, short_deal = _opp(days=30, opt_days=31), _opp(days=5, opt_days=6)
-    assert sim.open_all(db, [long_deal], NOW, 7) == []                   # ends in 30 days: not simulated
-    ids = sim.open_all(db, [short_deal], NOW, 7)
-    assert len(ids) == 1 and sim.open_all(db, [short_deal], NOW, 7) == []
+    assert sim.auto_open(db, [long_deal], NOW, Settings(days_max=7)) == []    # ends in 30 days
+    ids = sim.auto_open(db, [short_deal], NOW, Settings(days_max=7))
+    assert len(ids) == 1 and sim.auto_open(db, [short_deal], NOW, Settings(days_max=7)) == []
     row = storage.sim_positions(db)[0]
     plan = json.loads(row["plan"])
     assert plan["capital"] == pytest.approx(short_deal.capital)          # the whole signal

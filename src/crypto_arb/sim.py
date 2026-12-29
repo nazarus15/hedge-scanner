@@ -8,12 +8,13 @@ each settled. This module opens them and renders the page site/arb/sim.html.
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 
-from . import audit, nav, rules, storage
-from .execution import MAX_SAME_LEVEL, plan_of, too_close
+from . import audit, nav, rules, simcfg, simui, storage
+from .execution import plan_of
 from .models import safe_url
 
 STATUS = {"open": "відкрита", "pending": "чекає лімітів", "touched": "торкнулось", "not_touched": "не торкнулось",
@@ -24,37 +25,20 @@ NAMES = {"reverse_hedge": "Зворотний хедж", "cross_venue": "Між 
          "futures_hedge": "Ставка + ф'ючерс ⚠️"}
 
 
-def days_left(o, now: datetime) -> float:
-    return (o.contract.window_end - now).total_seconds() / 86400.0
-
-
-def open_all(db, deals: list, now: datetime, max_days: float = 7.0, capital: float = 0.0) -> list[int]:
-    """Open a simulated position for each new profitable deal that settles within `max_days`."""
+def auto_open(db, deals: list, now: datetime, st: simcfg.Settings) -> list[int]:
+    """Open a simulated position for each new deal the settings allow, the best yearly return first.
+    A deal is opened once: closed or cancelled, it is not opened again."""
     out = []
-    for o in deals:
-        left = days_left(o, now)
-        if (left <= 0 or left > max_days or o.min_profit <= 0 or storage.ever_position(db, o.key, "sim")
-                or too_close(o)):
+    for o in sorted(deals, key=lambda x: -(x.apr or 0.0)):
+        if (simcfg.refuse(st, o, now) or (o.strategy != "futures_hedge" and o.min_profit <= 0)
+                or storage.ever_position(db, o.key, "sim")):
             continue
-        plan = plan_of(o, capital or o.capital)
-        if storage.same_level_open(db, plan, "sim") >= MAX_SAME_LEVEL:
+        plan = plan_of(o, st.size or o.capital)
+        if storage.same_level_open(db, plan, "sim") >= st.max_level or not simcfg.room(db, st, plan["capital"]):
             continue
-        status = "open" if all(plan["filled"].values()) else "pending"
+        # YES + perpetual is bought at market as priced; the others may rest as limit orders
+        status = "open" if o.strategy == "futures_hedge" or all(plan["filled"].values()) else "pending"
         out.append(storage.insert_position(db, o.key, plan, now, status, source="sim"))
-    return out
-
-
-def open_risky(db, deals: list, now: datetime, max_days: float) -> list[int]:
-    """Simulations that are no arbitrage (their worst branch is a loss): opened as priced, once per deal."""
-    out = []
-    for o in deals:
-        left = days_left(o, now)
-        if left <= 0 or left > max_days or storage.ever_position(db, o.key, "sim"):
-            continue
-        plan = plan_of(o, o.capital)
-        if storage.same_level_open(db, plan, "sim") >= MAX_SAME_LEVEL:
-            continue
-        out.append(storage.insert_position(db, o.key, plan, now, "open", source="sim"))
     return out
 
 
@@ -155,17 +139,41 @@ def _row(r, now: datetime, spots: dict, db=None) -> str:
               + f"<h4>Умови угоди {sm['icon']} <small class=muted>{sm['risk']} ризиків, {sm['warn']} застережень"
               f"</small></h4>{rules.html(checks)}"
               + (f"<h4>Історія</h4><ul>{events}</ul>" if events else ""))
-    return (f"<tr class=row onclick='tg(this,event)'><td>#{r['id']}</td><td class=l><b>{escape(_name(p))}</b>"
-            f"<div class=sub>{escape(NAMES.get(p['strategy'], p['strategy']))} · {escape(c['venue'])}</div>"
+    risky = p.get("strategy") in NO_PLAN
+    shown = STATUS["invalid"] if audit.invalid(p) else STATUS.get(r["status"], r["status"])
+    roi = val / p["capital"] if val is not None and closed and p["capital"] else None
+    vk = _checked(r, v)
+    name, kind = _name(p), NAMES.get(p["strategy"], p["strategy"])
+    f = {"id": r["id"], "txt": f"#{r['id']} {name} {kind} {c['title']} {second}".lower(), "coin": p["coin"],
+         "type": kind, "venue": VENUES.get(c["venue"], c["venue"]), "opened": r["opened"], "closed": r["closed"],
+         "end": c["window_end"], "left": round(left, 2), "status": shown, "cap": round(p["capital"], 2),
+         "plan": round(p.get("min_profit") or 0.0, 2), "gplan": round(_plan(p), 2),
+         "pnl": None if val is None else round(val, 2), "roi": None if roi is None else round(roi * 100, 2),
+         "sign": "" if val is None else "плюс" if val > 0.005 else "мінус" if val < -0.005 else "нуль",
+         "cond": COND.get(sm["icon"], sm["icon"]), "ver": vk, "vd": int(vk in VERIFIED)}
+    plan = (f"<td class=muted title='не арбітраж: гірший випадок, не план'>гірший <span style='white-space:nowrap'>{_usd(p.get('min_profit'))}</span></td>"
+            if risky else f"<td class='n good'>{_usd(p.get('min_profit'))}</td>")
+    live = r["status"] in ("open", "pending")
+    tail = (f"<td class='n {_cls(val)}'>{_usd(val)}</td><td>{sm['icon']}</td>" if live else
+            f"<td class='n {_cls(val)}'><b>{_usd(val)}</b></td>"
+            f"<td class='n {_cls(roi)}'>{'—' if roi is None else f'{roi:+.2%}'}</td><td>{sm['icon']}</td><td>{ver}</td>")
+    return (f"<tr class=row data-f='{escape(json.dumps(f, ensure_ascii=False), quote=True)}' onclick='tg(this,event)'>"
+            f"<td class=n>#{r['id']}</td><td class=l><b>{escape(name)}</b>"
+            f"<div class=sub>{escape(kind)} · {escape(f['venue'])}</div>"
             + (f"<div class=sub>{rep['icon']} {escape(comment(rep))}</div>" if rep else "") + "</td>"
-            f"<td>{_ts(r['opened'])}</td><td>{_ts(c['window_end'])}"
-            f"<div class=sub>{'' if left <= 0 else f'{left:.1f} дн'}</div></td>"
-            f"<td>{escape(STATUS['invalid'] if audit.invalid(p) else STATUS.get(r['status'], r['status']))}</td><td>${p['capital']:,.0f}</td>"
-            + (f"<td class=muted title='не арбітраж: гірший випадок, не план'>гірший {_usd(p.get('min_profit'))}</td>"
-               if p.get("strategy") in NO_PLAN else f"<td class=good>{_usd(p.get('min_profit'))}</td>")
-            + f"<td class={_cls(val)}>{_usd(val)}</td>"
-            f"<td>{sm['icon']}</td><td>{ver}</td><td class=tg>▸</td></tr>"
-            f"<tr class=det hidden><td colspan=11>{detail}</td></tr>")
+            f"<td>{_ts(r['opened'])}</td>" + ("" if live else f"<td>{_ts(r['closed'])}</td>")
+            + f"<td>{_ts(c['window_end'])}<div class=sub>{'' if left <= 0 else f'{left:.1f} дн'}</div></td>"
+            f"<td>{escape(shown)}</td><td class=n>${p['capital']:,.0f}</td>{plan}{tail}<td class=tg>▸</td></tr>"
+            f"<tr class=det hidden><td colspan={len(OPEN_COLS if live else CLOSED_COLS) + 1}>{detail}</td></tr>")
+
+
+def _checked(r, v: dict | None) -> str:
+    """How far the settlement check of a position got, as a filter value."""
+    if r["status"] in ("open", "pending", "cancelled", "unfilled"):
+        return "не потрібна"
+    if not v or not v.get("final"):
+        return "ще не перевірена"
+    return "розбіжність" if v.get("lvl") == "warn" or v.get("agree") is False else "підтверджена"
 
 
 def comment(rep: dict) -> str:
@@ -220,8 +228,67 @@ def by_coin(rows, plans: dict) -> dict:
     return dict(sorted(out.items(), key=lambda kv: -kv[1]["n"]))
 
 
-HEAD = ("<tr><th>#</th><th class=l>Угода</th><th>Відкрито</th><th>Дедлайн</th><th>Статус</th><th>Капітал</th>"
-        "<th>План</th><th>P&L / зараз</th><th title='перевірка умов'>Умови</th><th>Перевірка</th><th></th></tr>")
+# Column headers of the two tables: (label, sort key).
+OPEN_COLS = (("#", "id"), ("Угода", "txt"), ("Відкрито", "opened"), ("Дедлайн", "end"), ("Статус", "status"),
+             ("Капітал", "cap"), ("План", "plan"), ("P&L зараз", "pnl"), ("Умови", "cond"))
+CLOSED_COLS = (("#", "id"), ("Угода", "txt"), ("Відкрито", "opened"), ("Закрито", "closed"), ("Дедлайн", "end"),
+               ("Статус", "status"), ("Капітал", "cap"), ("План", "plan"), ("ПнЛ закриття", "pnl"),
+               ("% капіталу", "roi"), ("Умови", "cond"), ("Перевірка", "ver"))
+# Filters over each table: (key, label, kind).
+_F = [("txt", "Угода, # або інструмент", "text"), ("coin", "Монета", "sel"), ("type", "Тип", "sel"),
+      ("venue", "Майданчик", "sel"), ("opened", "Відкрито", "date")]
+OPEN_FILTERS = [*_F, ("end", "Дедлайн", "date"), ("left", "Лишилось днів", "num"), ("status", "Статус", "sel"),
+                ("cap", "Капітал, $", "num"), ("plan", "План, $", "num"), ("pnl", "P&L зараз, $", "num"),
+                ("sign", "P&L: плюс / мінус", "sel"), ("cond", "Умови", "sel")]
+CLOSED_FILTERS = [*_F, ("closed", "Закрито", "date"), ("end", "Дедлайн", "date"), ("status", "Статус", "sel"),
+                  ("cap", "Капітал, $", "num"), ("plan", "План, $", "num"), ("pnl", "ПнЛ закриття, $", "num"),
+                  ("roi", "% капіталу", "num"), ("sign", "ПнЛ: плюс / мінус", "sel"), ("cond", "Умови", "sel"),
+                  ("ver", "Перевірка", "sel")]
+_SIGNS = [{"l": "ПнЛ +", "f": {"sign": {"q": "плюс"}}}, {"l": "ПнЛ −", "f": {"sign": {"q": "мінус"}}}]
+OPEN_CHIPS = [{"l": "Усі", "f": {}}, *_SIGNS]
+CLOSED_CHIPS = [{"l": "Усі", "f": {}}, {"l": "✅ Перевірені", "f": {"ver": {"q": "*"}}},
+                {"l": "⏳ Ще не перевірені", "f": {"ver": {"q": "ще не перевірена"}}}, *_SIGNS,
+                {"l": "Перевірені +", "f": {"sign": {"q": "плюс"}, "ver": {"q": "*"}}},
+                {"l": "Перевірені −", "f": {"sign": {"q": "мінус"}, "ver": {"q": "*"}}}]
+COND = {"✅": "✅ без застережень", "⚠️": "⚠️ є застереження", "⛔": "⛔ є ризики", "ℹ️": "ℹ️ є примітки"}
+VERIFIED = ("підтверджена", "розбіжність")
+VENUES = {"polymarket": "Polymarket", "kalshi": "Kalshi", "deribit": "Deribit", "okx": "OKX", "bybit": "Bybit",
+          "binance": "Binance"}
+
+
+def _head(cols) -> str:
+    return ("<tr>" + "".join(f"<th{' class=l' if k == 'txt' else ''} data-k={k} title='Сортувати'>{escape(x)}</th>"
+                             for x, k in cols) + "<th></th></tr>")
+
+
+def _settings_data(db) -> dict:
+    """What the settings window needs: the settings in force, the defaults, the choices."""
+    cfg = simcfg.config()
+    return {"now": asdict(simcfg.load(db, cfg)), "def": asdict(simcfg.defaults(cfg)), "coins": list(cfg.coins),
+            "types": [[t, NAMES[t]] for t in simcfg.TYPES], "bets": [[v, VENUES[v]] for v in simcfg.BETS],
+            "options": [[v, VENUES[v]] for v in simcfg.OPTIONS]}
+
+
+def _settings_bar(st: simcfg.Settings, coins: list[str]) -> str:
+    def rng(lo, hi, unit):
+        return f"{lo:g}–{hi:g}{unit}" if hi else f"від {lo:g}{unit}"
+
+    chips = [("Типи", "усі" if len(st.types) == len(simcfg.TYPES) else ", ".join(NAMES[t] for t in st.types)),
+             ("Термін", rng(st.days_min, st.days_max, " дн")),
+             ("На угоду", f"${st.size:,.0f}" if st.size else "весь сигнал"),
+             ("Монети", ", ".join(st.coins) if st.coins else f"усі {len(coins)}")]
+    if st.cap_min or st.cap_max:
+        chips.append(("Капітал сигналу", rng(st.cap_min, st.cap_max, " $")))
+    for k, label, unit in (("profit_min", "Прибуток від", " $"), ("roi_min", "За строк від", " %"),
+                           ("apr_min", "APR від", " %"), ("loss_max", "Збиток ризикових до", " $"),
+                           ("max_open", "Угод одночасно до", ""), ("max_total", "Разом до", " $")):
+        if getattr(st, k):
+            chips.append((label, f"{getattr(st, k):,g}{unit}"))
+    body = "".join(f"<span class=chip>{escape(a)}: <b>{escape(b)}</b></span>" for a, b in chips)
+    state = "увімкнено" if st.on else "<span class=warn>вимкнено</span>"
+    return (f"<div class=setbar><div class=t><b>Автовідкриття {state}</b><div class=chips>{body}</div>"
+            "<div id=simwait class=warn hidden>⏳ Нові налаштування записано, чекають наступного скану (до ~5 хв).</div>"
+            "</div><button class='btn go' onclick='simForm()'>⚙ Налаштувати</button></div>")
 
 
 def _mirrors(db) -> list[dict]:
@@ -270,7 +337,7 @@ def _futures_rows(fs: list[dict]) -> str:
 
 
 def _mirror_rows(ms: list[dict]) -> str:
-    """The risky mirror hedges found by the last scan (the simulation opens those ending within max_days)."""
+    """The risky mirror hedges found by the last scan ."""
     from . import scenarios  # noqa: PLC0415
 
     if not ms:
@@ -360,28 +427,43 @@ def page(db, now: datetime | None = None) -> str:
     by = (f"<h3>За стратегіями (закриті)</h3><div class=tbl><table><tr><th class=l>Стратегія</th><th>Угод</th>"
           f"<th>В плюсі</th><th>Результат</th><th>План</th><th>На капітал</th></tr>{by}</table></div>") if by else ""
 
-    def table(rs, empty):
+    def table(tid, cols, rs, empty):
         if not rs:
             return f"<p class=muted>{empty}</p>"
-        return f"<div class=tbl><table>{HEAD}{''.join(_row(r, now, spots, db) for r in rs)}</table></div>"
+        return (f"<div class=fbox id=f-{tid}></div><div class=tbl id=t-{tid}><table class=pos>{_head(cols)}"
+                f"{''.join(_row(r, now, spots, db) for r in rs)}</table></div>")
+
+    from .trade import BRANCH, GH_JS, MODAL_CSS, REPO  # noqa: PLC0415 - trade imports modules that import this one
+
+    sd = _settings_data(db)
+    st = simcfg.load(db, simcfg.config())
+
+    def cols(fs):
+        return [{"k": k, "l": label, "t": t} for k, label, t in fs]
+
+    blob = json.dumps({"repo": REPO, "branch": BRANCH, "settings": sd,
+                       "applied": [a["id"] for a in storage.applied_rows(db)],
+                       "cols": {"open": cols(OPEN_FILTERS), "closed": cols(CLOSED_FILTERS)},
+                       "chips": {"open": OPEN_CHIPS, "closed": CLOSED_CHIPS}},
+                      ensure_ascii=False).replace("</", "<\\/")
 
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Симуляція · Crypto arb</title>
-{FONTS}<style>{CSS}{nav.CSS}{audit.CSS}</style><script>{JS}{nav.JS}</script></head><body>
+{FONTS}<style>{CSS}{nav.CSS}{audit.CSS}{MODAL_CSS}{simui.CSS}</style><script>{JS}{nav.JS}</script></head><body>
 {nav.bar("sim", nav.counts(db))}{nav.sections([("sec-open", "Відкриті", len(live)), ("sec-closed", "Закриті", len(done)), ("sec-mirror", "Дзеркальний хедж ⚠️", len(ms)), ("sec-futures", "Ставка + ф'ючерс ⚠️", len(fs))])}
-<main><h2 class=ptitle>Автовідкриття · симуляція угод до 7 днів</h2>
-<p class=muted>Скринер сам «заходить» у кожну вигідну угоду з дедлайном до 7 днів — на повний обсяг сигналу,
-за цінами скану — і веде її до розрахунку. Після закриття перевіряє: як розрахувала біржа, чи збігається це з
+<main><div id=toast></div><h2 class=ptitle>Автовідкриття · симуляція угод</h2>
+<p class=muted>Скринер сам «заходить» у кожну нову угоду, яка підходить під налаштування нижче, за цінами скану — і веде її до
+розрахунку. Після закриття перевіряє: як розрахувала біржа, чи збігається це з
 незалежною ціною монети, за скільки розрахувались опціони, і перераховує P&amp;L з фактів. Якщо продати обидві
 ноги зараз (за bid скану, мінус комісії виходу) вигідніше за гарантований план — закриває достроково.
 Нічого не купується.</p>
-{kpis}{ver}{curve}{by}{bc}
-<section id=sec-open><h2>Відкриті <span class=n>{len(live)}</span></h2>{table(live, "Зараз немає відкритих симуляцій.")}</section>
-<section id=sec-closed><h2>Закриті <span class=n>{len(done)}</span></h2>{table(done, "Ще жодна не закрилась.")}</section>
+{_settings_bar(st, sd['coins'])}{kpis}{ver}{curve}{by}{bc}
+<section id=sec-open class=wide><h2>Відкриті <span class=n>{len(live)}</span></h2>{table("open", OPEN_COLS, live, "Зараз немає відкритих симуляцій.")}</section>
+<section id=sec-closed class=wide><h2>Закриті <span class=n>{len(done)}</span></h2>{table("closed", CLOSED_COLS, done, "Ще жодна не закрилась.")}</section>
 <section id=sec-mirror><h2>Дзеркальний хедж ⚠️ <span class=n>{len(ms)}</span></h2>
 <p class=muted>YES на торкання + проданий опціон за рівнем. <b>Ризиковий, не арбітраж:</b> при торканні опціон
 викуповується за ринком, план рахує найгірший викуп (торкання зараз, IV ×1.25). Тільки симуляція — у канал і на
-вкладку «Угоди» не потрапляє; симуляція відкриває ті, що закінчуються за 7 днів.</p>{_mirror_rows(ms)}</section>
+вкладку «Угоди» не потрапляє.</p>{_mirror_rows(ms)}</section>
 <section id=sec-futures><h2>Ставка + ф'ючерс ⚠️ <span class=n>{len(fs)}</span></h2>
 <p class=muted>Класичний хедж (як «Тест ціни» у Crypovo): YES на торкання + безстроковий ф'ючерс OKX у бік рівня,
 розмір такий, щоб при торканні виплата ставки покрила збиток ф'ючерса. <b>Не арбітраж:</b> якщо ціна стоїть — ставка
@@ -390,7 +472,8 @@ def page(db, now: datetime | None = None) -> str:
 Тільки симуляція.</p>{_futures_rows(fs)}</section>
 {_more("Paper-позиції сканера (усі сигнали)", _paper_stats(db) + _paper_rows(db))}
 <p class=foot>Згенеровано {now:%d.%m.%Y %H:%M} UTC. Симуляція, не торгівля. Рішення і виконання — вручну.</p>
-</main></body></html>"""
+</main><div id=modal hidden></div><script id=simdata type=application/json>{blob}</script>
+<script>{simui.JS.replace('/*GH*/', GH_JS)}</script></body></html>"""
 
 
 def write(db, out_dir: Path, now: datetime | None = None) -> None:

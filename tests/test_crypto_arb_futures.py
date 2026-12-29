@@ -13,6 +13,7 @@ from crypto_arb.collectors import okx, polymarket
 from crypto_arb.engine import real_legs
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.models import TOUCH_DOWN, TOUCH_UP, Leg, Opportunity, safe_url
+from crypto_arb.simcfg import Settings
 
 # ---------------------------------------------------------------- which first
 
@@ -121,7 +122,7 @@ def test_futures_scan_needs_cheap_movement():
 
 def _fsim(tmp_path, o):
     db = storage.connect(tmp_path / "f.db")
-    assert sim.open_risky(db, [o], NOW, 45) and sim.open_risky(db, [o], NOW, 45) == []
+    assert sim.auto_open(db, [o], NOW, Settings()) and sim.auto_open(db, [o], NOW, Settings()) == []
     return db, storage.sim_positions(db, 10)[0]["id"]
 
 

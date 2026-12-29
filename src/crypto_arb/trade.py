@@ -111,12 +111,12 @@ def page(d: dict) -> str:
     blob = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Мої угоди · Crypto arb</title>
-{FONTS}<style>{CSS}{TRADE_CSS}{nav.CSS}{audit.CSS}</style></head><body>
+{FONTS}<style>{CSS}{TRADE_CSS}{MODAL_CSS}{nav.CSS}{audit.CSS}</style></head><body>
 {nav.bar("mine", d.get("nav"), "<span class=chip id=upd></span><button class='chip set' onclick=settings()>⚙ Доступ</button>")}
 <main><div id=toast></div><div id=app></div>
 <p class=foot>Трекінг, не торгівля: інструмент нічого не купує і не продає. Рішення і виконання — вручну.</p>
 </main><div id=modal hidden></div>
-<script id=data type=application/json>{blob}</script><script>{TRADE_JS}{nav.JS}</script></body></html>"""
+<script id=data type=application/json>{blob}</script><script>{TRADE_JS.replace('/*GH*/', GH_JS)}{nav.JS}</script></body></html>"""
 
 
 def checks(db, now: datetime | None = None) -> dict:
@@ -164,6 +164,18 @@ def esc(s: str) -> str:
     return escape(s, quote=True)
 
 
+MODAL_CSS = """
+label.f{display:block;font-size:12px;color:var(--mute);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.05em}
+input.i,textarea.i{width:100%;box-sizing:border-box;background:var(--bg);color:var(--fg);border:1px solid var(--line);
+border-radius:8px;padding:11px 12px;font:500 16px 'JetBrains Mono',monospace}
+input.i:focus,textarea.i:focus{outline:none;border-color:var(--acc)}textarea.i{font:14px Inter,sans-serif;min-height:70px}
+#toast{position:fixed;right:16px;bottom:16px;z-index:95;display:flex;flex-direction:column;gap:8px}
+#toast div{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 16px;
+font-size:14px;max-width:380px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:90}
+#modal[hidden]{display:none}#modal>div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;max-width:560px;width:92%}
+"""
+
 TRADE_CSS = """
 a.home{color:inherit;text-decoration:none}.set{cursor:pointer;font:inherit}
 .crumbs{margin:14px 0 6px;color:var(--mute);font-size:13px}.crumbs a{color:var(--acc)}
@@ -180,10 +192,6 @@ table.scen .pos{color:var(--good)}table.scen .neg{color:var(--bad)}
 .kvs.k4{grid-template-columns:repeat(4,minmax(0,1fr))}.kvs.k6{grid-template-columns:repeat(6,minmax(0,1fr))}
 @media(max-width:800px){.kvs,.kvs.k4,.kvs.k6{grid-template-columns:repeat(2,1fr)}}
 .kv .v{font-size:22px}.big .kv .v{font-size:26px}
-label.f{display:block;font-size:12px;color:var(--mute);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.05em}
-input.i,textarea.i{width:100%;box-sizing:border-box;background:var(--bg);color:var(--fg);border:1px solid var(--line);
-border-radius:8px;padding:11px 12px;font:500 16px 'JetBrains Mono',monospace}
-input.i:focus,textarea.i:focus{outline:none;border-color:var(--acc)}textarea.i{font:14px Inter,sans-serif;min-height:70px}
 input[type=range]{width:100%;accent-color:var(--good);height:28px}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .btn.wide{width:100%;justify-content:center;padding:14px 16px;font-size:16px;margin:14px 0 0}
@@ -203,32 +211,17 @@ background:var(--panel2);color:var(--fg);cursor:pointer}.tabs button.on{border-c
 .pc{display:block;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;
 color:inherit;text-decoration:none}.pc:hover{border-color:var(--acc)}.pc .v{font-size:22px;font-weight:600}
 .dl tr{cursor:pointer}.dl tr:hover td{background:var(--panel2)}
-#toast{position:fixed;right:16px;bottom:16px;z-index:9;display:flex;flex-direction:column;gap:8px}
-#toast div{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 16px;
-font-size:14px;max-width:380px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:8}
-#modal[hidden]{display:none}#modal>div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;max-width:560px;width:92%}
 .ok{color:var(--good)}.dim2{color:var(--mute)}
 """
 
-TRADE_JS = r"""
-const D0=JSON.parse(document.getElementById('data').textContent);let D=D0;
+# Writing an action to actions.json on the owner branch (also used by the simulation settings, sim.py).
+# Needs D = {repo, branch} and render() on the page.
+GH_JS = r"""
 const LS=localStorage,TOK='arb_gh_token',Q='arb_queue';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const usd=x=>x==null||isNaN(x)?'—':(x<0?'−':'+')+'$'+Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const money=x=>x==null?'—':'$'+Number(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const pct=(x,d=2)=>x==null||!isFinite(x)?'—':(x*100).toFixed(d)+'%',spct=x=>x==null||!isFinite(x)?'—':(x>=0?'+':'')+(x*100).toFixed(2)+'%';
-const num=(x,d=4)=>x==null?'—':Number(x).toLocaleString('en-US',{maximumSignificantDigits:d+2});
-const cls=x=>x==null?'':x>0?'good':x<0?'bad':'';
-const dt=s=>{if(!s)return'—';const d=new Date(s);return d.toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})};
-const ago=s=>{const m=(Date.now()-new Date(s))/6e4;return m<1?'щойно':m<120?Math.round(m)+' хв тому':Math.round(m/60)+' год тому'};
-const kv=(l,v,s='',c='')=>`<div class=kv><div class=l>${l}</div><div class='v ${c}'>${v}</div>${s?`<div class=sub>${s}</div>`:''}</div>`;
 const queue=()=>JSON.parse(LS[Q]||'[]'),saveQ=q=>LS[Q]=JSON.stringify(q);
 function toast(t,ms=5000){const e=document.createElement('div');e.innerHTML=t;$('#toast').appendChild(e);setTimeout(()=>e.remove(),ms)}
-function appliedMap(){const m={};(D.applied||[]).forEach(a=>m[a.id]=a);return m}
-function pendingFor(ref){const m=appliedMap();return queue().filter(a=>!m[a.id]&&(String(a.cid)===String(ref)||String(a.pid)===String(ref)))}
-function findPos(ref){return[...D.positions,...(D.others||[])].find(p=>String(p.id)===String(ref)||(p.cid&&p.cid===String(ref)))}
-const KIND={enter:'зайти',amount:'змінити суму',prices:'ціни входу',reduce:'закрити частково',close:'закрити',note:'нотатка'};
+const KIND={enter:'зайти',amount:'змінити суму',prices:'ціни входу',reduce:'закрити частково',close:'закрити',note:'нотатка',sim_settings:'налаштування симуляції'};
 // ---- GitHub: actions.json on the owner branch ----
 const API=`https://api.github.com/repos/${D.repo}/contents/actions.json`;
 const b64e=s=>{const u=new TextEncoder().encode(s);let b='';for(let i=0;i<u.length;i+=32768)b+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(b)},b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
@@ -240,7 +233,7 @@ if(!keep.some(x=>x.id===a.id))keep.push(a);const r=await gh('PUT',API,{message:'
 if(r.ok)return true;if(r.status!==409&&r.status!==422){const t=await r.text();throw new Error('GitHub '+r.status+' '+t.slice(0,120))}}throw new Error('конфлікт запису, спробуй ще раз')}
 async function act(a){if(!LS[TOK]){settings();return false}a.id='a'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);a.ts=new Date().toISOString();
 const q=queue();q.push(a);saveQ(q);render();try{await push(a);a.sent=true;saveQ(queue().map(x=>x.id===a.id?a:x));
-toast(`✅ ${esc(KIND[a.kind])}: записано. Застосується з наступним сканом (до ~5 хв) — сторінка оновиться сама.`)}catch(e){saveQ(queue().filter(x=>x.id!==a.id));toast('⚠️ Не записано: '+esc(e.message),9000)}render();return true}
+toast(`✅ ${esc(KIND[a.kind])}: записано. Застосується з наступним сканом (до ~5 хв) — сторінка оновиться сама.`)}catch(e){saveQ(queue().filter(x=>x.id!==a.id));toast('⚠️ Не записано: '+esc(e.message),9000);render();return false}render();return true}
 function settings(){const has=!!LS[TOK];$('#modal').hidden=false;$('#modal').innerHTML=`<div><h3 style="margin-top:0">Доступ для керування</h3>
 <p>Дії з угодами (зайти, змінити, закрити) сайт записує у файл <code>actions.json</code> гілки <code>${esc(D.branch)}</code> твого репозиторію. Для цього потрібен твій GitHub-токен — він зберігається <b>лише в цьому браузері</b>.</p>
 <ol class=note style="color:var(--fg)"><li>GitHub → Settings → Developer settings → <b>Fine-grained tokens</b> → Generate.</li><li>Repository access: <b>Only select repositories</b> → <code>${esc(D.repo)}</code>.</li><li>Permissions → Repository → <b>Contents: Read and write</b>. Більше нічого.</li></ol>
@@ -249,6 +242,22 @@ function settings(){const has=!!LS[TOK];$('#modal').hidden=false;$('#modal').inn
 <p class=note>Репозиторій публічний: записані дії (суми, ціни) видно в ньому, як і цю сторінку.</p></div>`}
 function closeM(){$('#modal').hidden=true}
 async function saveTok(){const v=$('#tok').value.trim();if(v&&!v.startsWith('••'))LS[TOK]=v;try{await readActions();closeM();toast('✅ Доступ працює');render()}catch(e){toast('⚠️ '+esc(e.message),9000)}}
+"""
+
+TRADE_JS = r"""
+const D0=JSON.parse(document.getElementById('data').textContent);let D=D0;
+/*GH*/
+const usd=x=>x==null||isNaN(x)?'—':(x<0?'−':'+')+'$'+Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=x=>x==null?'—':'$'+Number(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const pct=(x,d=2)=>x==null||!isFinite(x)?'—':(x*100).toFixed(d)+'%',spct=x=>x==null||!isFinite(x)?'—':(x>=0?'+':'')+(x*100).toFixed(2)+'%';
+const num=(x,d=4)=>x==null?'—':Number(x).toLocaleString('en-US',{maximumSignificantDigits:d+2});
+const cls=x=>x==null?'':x>0?'good':x<0?'bad':'';
+const dt=s=>{if(!s)return'—';const d=new Date(s);return d.toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})};
+const ago=s=>{const m=(Date.now()-new Date(s))/6e4;return m<1?'щойно':m<120?Math.round(m)+' хв тому':Math.round(m/60)+' год тому'};
+const kv=(l,v,s='',c='')=>`<div class=kv><div class=l>${l}</div><div class='v ${c}'>${v}</div>${s?`<div class=sub>${s}</div>`:''}</div>`;
+function appliedMap(){const m={};(D.applied||[]).forEach(a=>m[a.id]=a);return m}
+function pendingFor(ref){const m=appliedMap();return queue().filter(a=>!m[a.id]&&(String(a.cid)===String(ref)||String(a.pid)===String(ref)))}
+function findPos(ref){return[...D.positions,...(D.others||[])].find(p=>String(p.id)===String(ref)||(p.cid&&p.cid===String(ref)))}
 // ---- charts ----
 function chart(pts,o={}){if(!pts||pts.length<2)return`<p class=note>Графік з'явиться після кількох сканів.</p>`;const W=640,H=o.h||190,L=58,R=12,T=12,B=24;
 const ts=pts.map(p=>new Date(p[0]).getTime()),vs=pts.map(p=>p[1]);let lo=Math.min(...vs),hi=Math.max(...vs);(o.refs||[]).forEach(r=>{if(r.v!=null){lo=Math.min(lo,r.v);hi=Math.max(hi,r.v)}});

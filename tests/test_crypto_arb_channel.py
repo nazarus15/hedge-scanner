@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from test_crypto_arb import NOW, FakeVenues, cfg, contract, option
 
-from crypto_arb import channel, storage
+from crypto_arb import channel, outbox, storage
 from crypto_arb.engine import scan
 from crypto_arb.models import Level
 
@@ -15,11 +15,20 @@ from crypto_arb.models import Level
 class FakeTG(channel.Telegram):
     def __init__(self):
         super().__init__("token", "@chan")
-        self.sent = []
+        self.sent, self.replies = [], []
 
-    def send(self, text):
+    def send(self, text, ref=None, reply_to=None):
         self.sent.append(text)
+        self.replies.append(reply_to)
+        self.last_id = 100 + len(self.sent)
         return True
+
+
+EMPTY = SimpleNamespace(opportunities=[], cross=[], health={})
+
+
+def at(minutes):
+    return NOW + timedelta(minutes=minutes)
 
 
 class FakeHTTP:
@@ -47,9 +56,9 @@ def test_first_run_posts_digest_but_no_new_deals(tmp_path):
     # 5 min later: nothing new, digest not due
     out = channel.run(db, res, NOW + timedelta(minutes=5), tg)
     assert out == {"new": 0, "digest": 0} and len(tg.sent) == 1
-    # an hour later: digest again
+    # an hour later: nothing changed and nothing was posted in between, so no digest
     out = channel.run(db, res, NOW + timedelta(minutes=60), tg)
-    assert out["digest"] == 1
+    assert out["digest"] == 0 and out["digest_skipped"] == 1 and len(tg.sent) == 1
 
 
 def test_new_deal_is_posted_once(tmp_path):
@@ -64,10 +73,110 @@ def test_new_deal_is_posted_once(tmp_path):
     assert f'trade.html#/d/{res.opportunities[0].anchor}">✅ Зайти' in tg.sent[-1]
     out = channel.run(db, res, NOW + timedelta(minutes=10), tg)
     assert out["new"] == 0
-    # gone for longer than the window, then back: new again
-    channel.run(db, empty, NOW + timedelta(minutes=15), tg)
-    out = channel.run(db, res, NOW + timedelta(minutes=10 + 121), tg)
-    assert out["new"] == 1
+
+
+def test_deal_back_after_gone_is_posted_again_as_a_reply(tmp_path):
+    """The bug of 29.12: a deal back within 2 hours was never posted, only the digest had it."""
+    db = storage.connect(tmp_path / "a.db")
+    tg, res = FakeTG(), _res()
+    channel.run(db, EMPTY, NOW, tg)
+    channel.run(db, res, at(5), tg)
+    first_id = tg.last_id
+    assert "gone" not in channel.run(db, EMPTY, at(10), tg)            # a one-scan gap: silence
+    assert channel.run(db, res, at(15), tg)["new"] == 0
+    assert "gone" not in channel.run(db, EMPTY, at(20), tg)
+    assert channel.run(db, EMPTY, at(30), tg)["gone"] == 1             # missing for 15 min
+    assert "Більше не проходить" in tg.sent[-1] and tg.replies[-1] == first_id
+    assert channel.run(db, res, at(35), tg)["new"] == 1                # back 20 min later: posted
+    assert tg.sent[-1].startswith("🔁 Знову проходить") and tg.replies[-1] == first_id
+
+
+def test_more_new_deals_than_one_scan_posts_go_out_with_the_next(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    tg, o = FakeTG(), _res().opportunities[0]
+    many = SimpleNamespace(cross=[], health={}, opportunities=[
+        replace(o, contract=replace(o.contract, market_id=f"m{i}")) for i in range(11)])
+    channel.run(db, EMPTY, NOW, tg)
+    assert [channel.run(db, many, at(m), tg)["new"] for m in (5, 10, 15)] == [8, 3, 0]
+
+
+def test_digest_is_sent_when_something_changed_or_was_posted(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    tg, res = FakeTG(), _res()
+    channel.run(db, EMPTY, NOW, tg)
+    assert channel.run(db, EMPTY, at(60), tg)["digest"] == 0           # still nothing
+    assert channel.run(db, res, at(65), tg)["new"] == 1
+    assert channel.run(db, res, at(120), tg)["digest"] == 1            # a post came in between
+    assert channel.run(db, res, at(180), tg)["digest"] == 0
+    # a changed deal: other profit (over 20%), other flag, other set
+    a = {"k": [10.0, False]}
+    assert channel.same_digest(a, {"k": [11.0, False]}) and not channel.same_digest(a, {"k": [15.0, False]})
+    assert not channel.same_digest(a, {"k": [10.0, True]})
+    assert not channel.same_digest(a, {"z": [10.0, False]})
+    assert not channel.same_digest(None, {})
+
+
+def test_source_outage_does_not_close_a_deal(tmp_path):
+    db = storage.connect(tmp_path / "a.db")
+    tg, res = FakeTG(), _res()
+    channel.run(db, EMPTY, NOW, tg)
+    channel.run(db, res, at(5), tg)
+    down = SimpleNamespace(opportunities=[], cross=[], health={"polymarket": {"ok": False, "error": "x"}})
+    assert "gone" not in channel.run(db, down, at(30), tg)
+    assert channel.run(db, EMPTY, at(35), tg)["gone"] == 1
+
+
+def _queue(db, res, now, path):
+    box = channel.Outbox(FakeTG())
+    out = channel.run(db, res, now, box)
+    box.write(str(path))
+    return out, json.loads(path.read_text(encoding="utf-8"))["messages"]
+
+
+def test_ids_come_back_from_the_post_job_and_a_failed_post_is_repeated(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "SECRET")
+    db, box, rep = storage.connect(tmp_path / "a.db"), tmp_path / "o.json", tmp_path / "p.json"
+    res = _res()
+    _queue(db, EMPTY, NOW, box)
+    calls = []
+
+    def refuse(token, body):
+        calls.append(body)
+        return {"ok": False, "error_code": 400, "description": "Bad Request"}
+
+    def slow_then_ok(token, body):
+        calls.append(body)
+        if len(calls) == 1:
+            return {"ok": False, "error_code": 429, "description": "slow", "parameters": {"retry_after": 7}}
+        return {"ok": True, "result": {"message_id": 555}}
+
+    assert _queue(db, res, at(5), box)[0]["new"] == 1
+    outbox.main([str(box), str(rep)], call=refuse, sleep=lambda s: None)
+    assert len(calls) == 1                                             # a refusal is not repeated blindly
+    assert len(channel.delivered(db, json.loads(rep.read_text()))) == 1
+    out, msgs = _queue(db, res, at(10), box)
+    assert out["new"] == 1 and msgs[0]["ref"]                          # the next scan sends it again
+    calls.clear()
+    waits = []
+    outbox.main([str(box), str(rep)], call=slow_then_ok, sleep=waits.append)
+    assert waits[0] == 7 and channel.delivered(db, json.loads(rep.read_text())) == []
+    assert _queue(db, EMPTY, at(20), box)[0]["new"] == 0
+    msgs = _queue(db, EMPTY, at(30), box)[1]
+    assert msgs[0]["reply_to"] == 555
+    calls[:] = [None]
+    outbox.main([str(box), str(rep)], call=slow_then_ok, sleep=waits.append)
+    assert calls[1]["reply_parameters"] == {"message_id": 555, "allow_sending_without_reply": True}
+    assert "SECRET" not in capsys.readouterr().out
+
+
+def test_post_that_never_arrives_stops_after_three_tries(tmp_path):
+    db, box = storage.connect(tmp_path / "a.db"), tmp_path / "o.json"
+    _queue(db, EMPTY, NOW, box)
+    n = 0
+    for i in range(6):
+        n += _queue(db, _res(), at(5 + 5 * i), box)[0]["new"]
+        channel.delivered(db, {"sent": {}, "failed": []})
+    assert n == channel.MAX_TRIES
 
 
 def test_digest_splits_under_limit():
@@ -126,19 +235,19 @@ def test_night_scan_posts_no_single_deals(tmp_path):
     assert posted["new"] == 0 and not any("Нова" in m for m in tg.sent)
 
 
+def test_deal_found_at_night_is_posted_in_the_morning(tmp_path):
+    db, tg = storage.connect(tmp_path / "a.db"), FakeTG()
+    channel.run(db, EMPTY, NOW, tg)
+    night = NOW.replace(hour=23)
+    assert channel.run(db, _res(), night, tg)["new"] == 0
+    assert channel.run(db, _res(), night + timedelta(hours=6), tg)["new"] == 1     # 07:00 Kyiv
+
+
 def test_gone_deals_posted_once(tmp_path):
-    db = storage.connect(tmp_path / "a.db")
-    tg = FakeTG()
-    empty = SimpleNamespace(opportunities=[], cross=[], health={})
-    channel.run(db, empty, NOW, tg)                                     # channel started
-    channel.run(db, _res(), NOW + timedelta(minutes=5), tg)             # announced as new
-    assert any("Нова" in m for m in tg.sent)
-    tg.sent.clear()
-    channel.run(db, empty, NOW + timedelta(minutes=10), tg)
-    assert sum("Більше не проходять" in m for m in tg.sent) == 1
-    tg.sent.clear()
-    channel.run(db, empty, NOW + timedelta(minutes=15), tg)
-    assert not any("Більше не проходять" in m for m in tg.sent)
+    db, tg = storage.connect(tmp_path / "a.db"), FakeTG()
+    channel.run(db, EMPTY, NOW, tg)
+    channel.run(db, _res(), at(5), tg)
+    assert [channel.run(db, EMPTY, at(m), tg).get("gone", 0) for m in (10, 20, 25, 30)] == [0, 1, 0, 0]
 
 
 def test_outage_alert_after_30_min_and_recovery(tmp_path):
@@ -160,7 +269,7 @@ def test_outbox_queues_posts_for_after_deploy(tmp_path):
     path = tmp_path / "outbox.json"
     box.write(str(path))
     doc = json.loads(path.read_text(encoding="utf-8"))
-    assert doc["chat_id"] == "@chan" and doc["messages"] and "Зведення" in doc["messages"][0]
+    assert doc["chat_id"] == "@chan" and doc["messages"] and "Зведення" in doc["messages"][0]["text"]
 
 
 def test_posts_without_trading_signal_line():

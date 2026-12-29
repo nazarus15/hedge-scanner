@@ -13,10 +13,11 @@ ICONS = {   # 20x20 line icons (stroke = currentColor)
     "deals": '<path d="M4 7h11l-3-3M16 13H5l3 3"/>',
     "mine": '<rect x="3" y="6" width="14" height="10" rx="2"/><path d="M7.5 6V4.5h5V6M3 10.5h14"/>',
     "sim": '<path d="M8 3h4M9 3v5l-4.5 7.5A1 1 0 0 0 5.4 17h9.2a1 1 0 0 0 .9-1.5L11 8V3"/><path d="M6.5 12.5h7"/>',
+    "guide": '<path d="M10 5.5C8.5 4.3 6 4 3 4v11c3 0 5.500.3 7 1.500 1.500-1.200 4-1.500 7-1.500V4c-3 0-5.500.3-7 1.500zM10 5.500v11"/>',
     "out": '<path d="M8 4H4v12h12v-4M11 3h6v6M17 3l-8 8"/>',
 }
 TABS = (("deals", "./", "Угоди", "1"), ("mine", "trade.html", "Мої угоди", "2"),
-        ("sim", "sim.html", "Симуляція", "3"))
+        ("sim", "sim.html", "Симуляція", "3"), ("guide", "guide.html", "Гайд", "4"))
 
 
 def icon(name: str) -> str:
@@ -44,7 +45,7 @@ def counts(db) -> dict:
 
 
 def bar(active: str, n: dict | None = None, right: str = "") -> str:
-    """The top bar. `active`: deals | mine | sim. `right`: page chips (status, settings)."""
+    """The top bar. `active`: deals | mine | sim | guide. `right`: page chips (status, settings)."""
     n = n or {}
     tabs = "".join(
         f"<a class='t{' on' if k == active else ''}' href='{href}' data-k={key}"
@@ -136,7 +137,7 @@ letter-spacing:.05em;color:var(--mute);font-weight:500}
 @media (max-width:760px){
 .topnav .in{padding:0 12px;height:50px}.secnav{top:50px}.secnav .in{padding:8px 10px}
 .tabsm{display:none}
-.botnav{position:fixed;left:0;right:0;bottom:0;z-index:60;display:grid;grid-template-columns:repeat(3,1fr);
+.botnav{position:fixed;left:0;right:0;bottom:0;z-index:60;display:grid;grid-template-columns:repeat(4,1fr);
 padding:6px 6px calc(6px + env(safe-area-inset-bottom));background:rgba(10,13,19,.94);
 backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line)}
 .botnav .t{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;
@@ -157,7 +158,7 @@ t.querySelectorAll('tr').forEach(r=>{if(r===h||r.classList.contains('det'))retur
 [...r.children].forEach(c=>{const n=names[i]||'';if(n&&i>0&&!c.dataset.l)c.dataset.l=n;i+=+(c.getAttribute('colspan')||1)})})})}
 addEventListener('DOMContentLoaded',()=>{mobLabels();new MutationObserver(()=>mobLabels()).observe(document.body,
 {childList:true,subtree:true})});
-(function(){const keys={'1':'./','2':'trade.html','3':'sim.html'};
+(function(){const keys={'1':'./','2':'trade.html','3':'sim.html','4':'guide.html'};
 addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test((e.target||{}).tagName||''))return;
 const h=keys[e.key];if(h){location.href=h}});
 addEventListener('DOMContentLoaded',()=>{const links=[...document.querySelectorAll('.secnav a')];if(!links.length)return;
