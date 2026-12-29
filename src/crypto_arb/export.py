@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from html import escape, unescape
 from pathlib import Path
 
-from . import audit, fill, nav, rules, scenarios, storage, tracking
+from . import audit, fill, live, nav, rules, scenarios, storage, tracking
 from .models import option_url, safe_cross, safe_url
 
 FONTS = ('<link rel=preconnect href="https://fonts.gstatic.com" crossorigin><link rel=stylesheet '
@@ -775,7 +775,7 @@ def render(db) -> str:
                             + ([("sec-ladder", "Драбина", len(ladder))] if ladder else [])
                             + ([("sec-digital", "Проти спреду", len(digital))] if digital else [])
                             + [("sec-more", "Більше", None)])
-        body = (ticker + kpis + bar
+        body = (ticker + kpis + (live.STATUS if deals else "") + bar
                 + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges),
                            "sec-hedge")
                 + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross), "sec-cross")
@@ -800,11 +800,11 @@ def render(db) -> str:
                          _almost(stats["almost"])) if stats.get("almost") else "")
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))
                 + _more("Стан сканера", tech)
-                + _more("Як читати", GLOSSARY) + "</section>")
+                + _more("Як читати", GLOSSARY) + "</section>" + (live.block(deals) if deals else ""))
     now = datetime.now(UTC).strftime("%d.%m.%Y %H:%M")
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Crypto arb · ставки ↔ опціони</title>
-{FONTS}<style>{CSS}{nav.CSS}</style><script>{JS}{nav.JS}</script></head><body>
+{FONTS}<style>{CSS}{nav.CSS}{live.CSS}</style><script>{JS}{nav.JS}{live.RELOAD}</script></head><body>
 {nav.bar("deals", nav.counts(db), head)}{secs}<main>
 {body}
 <p class=foot>Згенеровано {now} UTC. Скринінг, не торговий сигнал. Рішення і виконання — вручну.
