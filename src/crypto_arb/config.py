@@ -14,6 +14,7 @@ DEFAULT_CONFIG = "config/arb.yaml"
 class Filters:
     min_profit_usd: float = 5.0
     min_apr: float = 0.10
+    min_apr_long: float = 0.05              # 29.12 (owner): bets of 60+ days (engine.LONG_DAYS)
     min_capital_usd: float = 50.0
     max_capital_usd: float = 100000.0
     # 15.12: daily bets hedged by an option expiring 21 h before the deadline lost the whole capital when the

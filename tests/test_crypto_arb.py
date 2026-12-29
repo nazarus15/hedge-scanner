@@ -802,8 +802,13 @@ def test_unlikely_limit_is_folded_on_the_page_and_not_posted(tmp_path):
 def test_long_bets_below_the_yearly_rate_are_kept_and_listed(tmp_path):
     f, o = Filters(), _opp()
     o.days = 367.0
-    assert o.min_profit >= 5 and o.apr < f.min_apr and is_long(o, f)
+    assert o.min_profit >= 5 and o.apr < f.min_apr_long and is_long(o, f)
     o.reject = passes(o, f)
+    assert "5%" in o.reject
+    rate = replace(f, min_apr_long=o.apr * 0.9)                 # 29.12: a lower minimum for 60+ days only
+    assert passes(o, rate) is None
+    short = replace(o, days=59.0, cost_bet=o.cost_bet * 20)     # the same dollars on 20 x the capital
+    assert short.apr < 0.10 and "10%" in passes(short, replace(f, min_profit_frac=0.0, max_capital_usd=1e9))
     db = storage.connect(tmp_path / "a.db")
     storage.save_run(db, SimpleNamespace(started=datetime.now(UTC), stats={}, health={}, spots={},
                                          opportunities=[], cross=[], rejected=[o]))

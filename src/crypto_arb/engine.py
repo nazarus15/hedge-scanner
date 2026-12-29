@@ -503,6 +503,9 @@ def combine(c: Contract, books: list[tuple[OptionQuote, list[Level]]], no_asks: 
                       for p_no, oid, p_opt, dn, edge in w.steps]}
 
 
+LONG_DAYS = 60.0         # from here on a bet is "long": its own, lower APR minimum
+
+
 def passes(opp: Opportunity, f: Filters) -> str | None:
     if opp.capital < f.min_capital_usd:
         return f"капітал менший за ${f.min_capital_usd:,.0f}"
@@ -510,8 +513,9 @@ def passes(opp: Opportunity, f: Filters) -> str | None:
         return f"прибуток менший за ${f.min_profit_usd:,.0f}"
     if opp.capital > 0 and opp.min_profit / opp.capital < f.min_profit_frac:
         return f"прибуток менший за {f.min_profit_frac:.1%} капіталу"
-    if opp.apr < f.min_apr:
-        return f"APR менший за {f.min_apr:.0%}"
+    need = min(f.min_apr, f.min_apr_long) if opp.days >= LONG_DAYS else f.min_apr
+    if opp.apr < need:
+        return f"APR менший за {need:.0%}"
     return None
 
 
@@ -583,9 +587,6 @@ def real_legs(o: Opportunity) -> None:
                           "Платять 2 (свій рівень першим), 1 (жоден до дедлайну — 50/50) "
                           "або 0 (інший рівень першим): "
                           "не менше за NO у кожному випадку; у плані бонус «свій рівень першим» не рахується")
-
-
-LONG_DAYS = 60.0
 
 
 def is_long(o: Opportunity, f: Filters) -> bool:

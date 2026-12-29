@@ -67,6 +67,7 @@ feed:
 filters:
   min_profit_usd: 5          # guaranteed minimum (worst branch) in USD
   min_apr: 0.10              # guaranteed minimum, annualized
+  min_apr_long: 0.05         # ... for bets of 60+ days (29.12)
   min_capital_usd: 50        # smaller fills are noise (author's "APR 86 % on $0.81")
   max_capital_usd: 100000   # safety bound only: the walk takes every profitable level up to this
   max_uncovered_days: 0      # no fixed gap (15.12: daily bets hedged by an option expiring 21 h early lost all) ...
