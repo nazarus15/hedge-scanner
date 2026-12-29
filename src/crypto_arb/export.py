@@ -224,12 +224,19 @@ def _plan(o: dict) -> str:
             + (f"<ul>{exits}</ul>" if exits else "") + (f"<ul class=muted>{notes}</ul>" if notes else ""))
 
 
+def _limit_only(o: dict) -> str:
+    """The deal does not pay at the prices in the books now: say so next to the profit."""
+    if o.get("execution") != "maker" or (o.get("taker_ref") or {}).get("min_profit", 0) > 0:
+        return ""
+    return "<div class=sub title='За цінами продавців у стакані зараз ця угода збиткова'>⏳ лише якщо виконається ліміт</div>"
+
+
 def _taker_ref(o: dict) -> str:
     t = o.get("taker_ref")
     if o.get("execution") != "maker":
         return ""
     if not t:
-        return "<p class=muted>Маркетом (з продавців стакана) ця угода не прибуткова — лише лімітами.</p>"
+        return "<p class=muted>Зараз за цінами продавців у стакані ця угода збиткова. Прибуток буде, лише якщо виконається лімітка: постав її першою, другу ногу купуй за ринком одразу після виконання. До того нічого не втрачаєш.</p>"
     return (f"<p class=muted>Для порівняння, маркетом: капітал ${t['capital']:,.0f}, мін. "
             f"<span class={_cls(t['min_profit'])}>${t['min_profit']:,.2f}</span>, APR {t['apr']:.0%}.</p>")
 
@@ -365,8 +372,8 @@ def _roi(o: dict) -> str:
     return f"<td class='apr {cls}'>{r:.2%}</td>"
 
 
-def _gain(x: float) -> str:
-    return f"<td><span class='pill {_cls(x)}'>{_money(x)}</span></td>"
+def _gain(x: float, note: str = "") -> str:
+    return f"<td><span class='pill {_cls(x)}'>{_money(x)}</span>{note}</td>"
 
 
 def _arrow(c: dict) -> str:
@@ -464,7 +471,7 @@ def _hedge_rows(opps: list[dict]) -> str:
             sign = "≥" if c["kind"] == "touch_up" else "≤"
             steps.append(f"Торкнулось — продати опціон; без збитку, поки {escape(o['coin'])} {sign} "
                          f"{o['recovery_level']:,.6g} (H*)")
-        unc = (f"<div class=sub><span class='tag risk'>без покриття {o['uncovered_days']:.1f} дн · "
+        unc = (f"<div class=sub><span class='tag risk'>⚠️ останні {o['uncovered_days'] * 24:.0f} год без захисту · "
                f"{o['uncovered_prob']:.1%}</span></div>" if o["uncovered_days"] > 0 else "")
         cells = (_deal(o, f" <span class=tag>{_v(c['venue'])}</span>")
                  + f"<td>{no_px:.3f}<div class=sub>{_how(o, 'bet')}</div></td>"
@@ -474,7 +481,7 @@ def _hedge_rows(opps: list[dict]) -> str:
                  + f"<td>{_f(o['capital'], '${:,.0f}')}</td>"
                  + f"<td class='hide-s {_cls(o['profit_not_touched'])}'>{_money(o['profit_not_touched'])}</td>"
                  + f"<td class='hide-s {_cls(o['profit_touched'])}'>{_money(o['profit_touched'])}</td>"
-                 + _gain(o["min_profit"]) + _roi(o) + _apr(o)
+                 + _gain(o["min_profit"], _limit_only(o)) + _roi(o) + _apr(o)
                  + f"<td>{_left(o['days'])}</td>"
                  + f"<td class=hide-s>{_f(o['recovery_level'], '{:,.6g}')}"
                  f"<div class=sub>{_f(o['recovery_buffer'], '{:+.2%}')}</div></td>")
@@ -515,7 +522,7 @@ def _pair_rows(opps: list[dict], ladder: bool = False) -> str:
                  + f"<td class=l>{yes}<div class=sub>{o['cost_bet'] / n:.3f} · {_how(o, 'bet')}</div></td>"
                  + f"<td class=l>{no}<div class=sub>{o['cost_option'] / n:.3f} · {_how(o, 'opt')}</div></td>"
                  + f"<td>{n:,.0f}</td><td>{_f(o['capital'], '${:,.0f}')}</td>"
-                 + _gain(o["min_profit"]) + _roi(o) + _apr(o) + f"<td>{_left(o['days'])}</td>")
+                 + _gain(o["min_profit"], _limit_only(o)) + _roi(o) + _apr(o) + f"<td>{_left(o['days'])}</td>")
         rows.append(_trow(o, cells, steps, _cross_detail(o), 9))
     return _table(["Угода", "YES", "NO", "К-сть", "Капітал", "Гарантовано", "За строк", "APR", "Строк"], rows,
                   "Зараз немає пар, що проходять фільтри.")

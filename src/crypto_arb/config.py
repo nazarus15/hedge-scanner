@@ -23,6 +23,11 @@ class Filters:
     # 25.12 (owner): only options that live to the bet's deadline. The week's worst losses (#188, #189:
     # -$499) were touches after a shorter option had expired. Off: the 7 % gap above applies.
     full_cover_only: bool = True
+    # 29.12 (owner): the one exception, shown with a mark. Bets to 31.12.2027 have no option that lives to
+    # the deadline (the longest expires ~21 h earlier). Allowed: up to a day AND up to 0.5 % of the
+    # time left, only while no listed option covers the whole window. 0 days: no exception.
+    tail_gap_days: float = 1.0
+    tail_gap_frac: float = 0.005
     min_days_left: float = 0.25
     max_days_left: float = 400.0            # bets with a deadline further away are not searched
     min_option_hours: float = 6.0           # the hedge option must live at least this long after the entry

@@ -200,6 +200,13 @@ def max_gap_days(c: Contract, f: Filters, now: datetime | None = None) -> float:
     return max(f.max_uncovered_days, f.max_uncovered_frac * left)
 
 
+def tail_gap_days(c: Contract, f: Filters, now: datetime | None = None) -> float:
+    """Gap allowed under full_cover_only: a day at most and a tiny share of a long bet's time (candidates uses
+    such an option only when nothing covers the bet fully)."""
+    left = (c.window_end - (now or datetime.now(UTC))).total_seconds() / 86400.0
+    return max(0.0, min(f.tail_gap_days, f.tail_gap_frac * left))
+
+
 def option_matches(c: Contract, o: OptionQuote, f: Filters, now: datetime | None = None) -> bool:
     """Right type and side of the barrier, strike not absurdly far, expiry covers (almost) the window."""
     if o.coin != c.coin or o.ask is None or o.ask <= 0 or not option_sane(o):
@@ -210,7 +217,7 @@ def option_matches(c: Contract, o: OptionQuote, f: Filters, now: datetime | None
     elif o.opt_type != "call" or not (c.level * (1.0 - f.max_strike_distance) <= o.strike < c.level):
         return False
     gap_days = (c.window_end - o.expiry).total_seconds() / 86400.0
-    if gap_days > (0.0 if f.full_cover_only else max_gap_days(c, f, now)):
+    if gap_days > (tail_gap_days(c, f, now) if f.full_cover_only else max_gap_days(c, f, now)):
         return False
     # an option about to expire covers nothing (15.12, paper #50: it expired 2 min after the entry)
     now = now or datetime.now(UTC)
@@ -226,9 +233,10 @@ def candidates(c: Contract, options: list[OptionQuote], f: Filters,
     """Best options for a contract by top-of-book edge (positive only), at most f.candidates_per_contract,
     with at most one expiry per strike (the earliest covering one is usually the cheapest)."""
     scored = []
-    for o in options:
-        if not option_matches(c, o, f, now):
-            continue
+    fit = [o for o in options if option_matches(c, o, f, now)]
+    if f.full_cover_only and any(o.expiry >= c.window_end for o in options if o.coin == c.coin):
+        fit = [o for o in fit if o.expiry >= c.window_end]      # full cover is listed: no gap then
+    for o in fit:
         if execution == "maker":    # limits where realistic, market otherwise; or both legs at market
             es = [x for x in (smart_edge(c, o, f), top_edge(c, o)) if x is not None]
             e = max(es) if es else None

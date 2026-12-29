@@ -19,7 +19,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import storage
-from .alerts import MANUAL, PAGE, _money, _rate, format_opportunity, title
+from .alerts import MANUAL, PAGE, _money, _rate, format_opportunity, limit_only, title
 from .models import Opportunity, safe_cross
 
 log = logging.getLogger(__name__)
@@ -140,6 +140,10 @@ def one_line(o: Opportunity) -> str:
     """'🛡 BTC ↑65,000 · до 01.01 — +$7.27 · APR 19% · 17 дн', the name links to the page card;
     a hot deal starts with HOT."""
     line = f"{title(o, f'{PAGE}#{o.anchor}')[2:]} — <b>{_money(o.min_profit)}</b> · {_rate(o)}"
+    if o.uncovered_days > 0:
+        line += f" · ⚠️ останні {o.uncovered_days * 24:.0f} год без захисту"
+    if limit_only(o):
+        line += " · ⏳ лімітом"
     return f"{HOT} {line}" if hot(o) else line
 
 

@@ -61,14 +61,25 @@ def bet_leg(c: Contract, side: str, f) -> tuple[float | None, object, bool]:
     return ask, bet_fee_rate(c), False
 
 
+def one_limit(yes_c: Contract, no_c: Contract, f) -> tuple | None:
+    """The cheapest pair of legs with exactly ONE resting limit: (yes leg, no leg) as from bet_leg.
+    Two limits would promise the money of two lucky fills (29.12: XRP 0.020 + 0.950 shown as +$5.77 while the
+    asks were 0.042 + 0.970). One limit is honest: nothing is bought until it fills, then the other leg is
+    taken at the ask that the plan already counts."""
+    yl, nl = bet_leg(yes_c, "yes", f), bet_leg(no_c, "no", f)
+    yt, nt = (yes_c.yes_ask, bet_fee_rate(yes_c), False), (no_c.no_ask, bet_fee_rate(no_c), False)
+    pairs_ = [p for p in ((yl, nt), (yt, nl)) if (p[0][2] or p[1][2]) and None not in (p[0][0], p[1][0])]
+    return min(pairs_, key=lambda p: sum(x[0] + x[1](x[0]) for x in p), default=None)
+
+
 def top_profit(yes_c: Contract, no_c: Contract, execution: str = "taker", f=None) -> float | None:
     if yes_c.mult != 1.0:          # a "which first" synthetic is a NO only: its YES cannot be bought
         return None
-    if execution == "maker":   # limits where realistic, market otherwise; or both at market
-        (py, fy, _), (pn, fn, _) = bet_leg(yes_c, "yes", f), bet_leg(no_c, "no", f)
-        tk = top_profit(yes_c, no_c, "taker")
-        mk = None if py is None or pn is None else 1.0 - py - fy(py) - pn - fn(pn)
-        vals = [x for x in (mk, tk) if x is not None]
+    if execution == "maker":   # one leg by limit, or both at market
+        vals = [top_profit(yes_c, no_c, "taker")]
+        if legs := one_limit(yes_c, no_c, f):
+            vals.append(1.0 - sum(x[0] + x[1](x[0]) for x in legs))
+        vals = [x for x in vals if x is not None]
         return max(vals) if vals else None
     if yes_c.yes_ask is None or no_c.no_ask is None:
         return None
@@ -105,16 +116,17 @@ def walk(yes_asks: list[Level], no_asks: list[Level], fy, fn, min_edge: float, m
 
 def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks: list[Level], cfg: Config,
                 now: datetime, execution: str = "taker") -> Opportunity | None:
-    """taker: walk both ask books; maker: two resting limits one tick above the bids, sized by the volume
-    offered at the best asks (the flow that can fill them)."""
+    """taker: walk both ask books; maker: one resting limit a tick above the bid and the other leg at its ask
+    (one_limit), sized by the volume offered at the best asks (the flow that can fill the limit)."""
     if yes_c.mult != 1.0:          # a "which first" synthetic is a NO only: its YES cannot be bought
         return None
     leg_exec = None
     if execution == "maker":
         f = cfg.filters
-        (ly, ffy, y_lim), (ln, ffn, n_lim) = bet_leg(yes_c, "yes", f), bet_leg(no_c, "no", f)
-        if not (y_lim or n_lim) or ly is None or ln is None:
+        legs = one_limit(yes_c, no_c, f)
+        if legs is None:
             return None
+        (ly, ffy, y_lim), (ln, ffn, n_lim) = legs
         unit = ly + ffy(ly) + ln + ffn(ln)
         if 1.0 - unit < cfg.cross_min_profit:
             return None

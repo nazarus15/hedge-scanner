@@ -99,10 +99,17 @@ def steps(o: Opportunity) -> list[str]:
     return out
 
 
+def limit_only(o: Opportunity) -> bool:
+    """Pays only if the resting limit fills: at the asks in the books now the deal loses."""
+    return o.execution == "maker" and (o.taker_ref or {}).get("min_profit", 0) <= 0
+
+
 def warnings(o: Opportunity) -> list[str]:
     out = []
+    if limit_only(o):
+        out.append("за ринком зараз збиток: прибуток лише якщо виконається лімітка")
     if o.uncovered_days > 0:
-        out.append(f"опціон спливає на {o.uncovered_days:.1f} дн раніше "
+        out.append(f"опціон спливає раніше за ставку: останні {o.uncovered_days * 24:.0f} год без захисту "
                    f"(шанс торкання {o.uncovered_prob:.1%})")
     if o.strategy == "cross_venue" and o.contract.venue != "polymarket":
         out.append("ризиковий напрям: різні джерела ціни")

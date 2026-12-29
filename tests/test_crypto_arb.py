@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from crypto_arb import fees, pricing, sim, storage
-from crypto_arb.alerts import dispatch, format_opportunity, should_alert
+from crypto_arb import channel, fees, pricing, sim, storage
+from crypto_arb.alerts import dispatch, format_opportunity, limit_only, should_alert, warnings
 from crypto_arb.collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from crypto_arb.config import Config, Filters, load
 from crypto_arb.cross import pairs, price_cross
@@ -719,13 +719,28 @@ def test_long_bets_allow_quarterly_expiry_a_few_days_early():
 def test_full_cover_only_by_default():
     """25.12 (owner): by default only an option that lives to the bet's deadline hedges it (#188, #189 lost
     -$499 to touches after a shorter option had expired)."""
-    f = Filters()
-    assert f.full_cover_only
+    assert Filters().full_cover_only
+    f = Filters(tail_gap_days=0.0)      # the exception for the longest bets has its own test
     half_year = contract(days=200)
     assert not option_matches(half_year, option(days=200 - 8), f, NOW)           # 8 days early: out
     assert not option_matches(half_year, option(days=200 - 1 / 24), f, NOW)      # even an hour early
     assert option_matches(half_year, option(days=200), f, NOW)                   # same moment: in
     assert option_matches(half_year, option(days=210), f, NOW)                   # later: in
+
+
+def test_long_bet_without_any_full_cover_may_end_a_day_after_its_option():
+    """29.12 (owner): bets to 31.12.2027, whose longest option expires 21 h earlier, are shown with a mark."""
+    f, bet = Filters(), contract(days=367)
+    early, full = option(days=367 - 21 / 24), option(days=370)
+    assert option_matches(bet, early, f, NOW)
+    assert not option_matches(bet, option(days=367 - 1.1), f, NOW)                   # over a day: out
+    assert not option_matches(contract(days=100), option(days=100 - 21 / 24), f, NOW)
+    assert not option_matches(bet, early, replace(f, tail_gap_days=0.0), NOW)
+    assert [o for _, o in candidates(bet, [early], f, now=NOW)] == [early]
+    assert early not in [o for _, o in candidates(bet, [early, full], f, now=NOW)]   # full cover is listed
+    opp, why = price_pair(bet, early, [Level(0.87, 2000)], [Level(900.0, 50)], 60000.0, f, NOW)
+    assert why == "ok" and opp.uncovered_days == pytest.approx(21 / 24) and opp.uncovered_loss > 0
+    assert "21 год без захисту" in channel.one_line(opp) and "21 год без захисту" in " ".join(warnings(opp))
 
 
 def test_cross_maker_mixes_limit_and_market_legs():
@@ -735,6 +750,24 @@ def test_cross_maker_mixes_limit_and_market_legs():
     opp = price_cross(pm, ks, [Level(0.05, 1000)], [Level(0.88, 1000)], c, NOW, "maker")
     assert opp.leg_exec == {"bet": "limit", "opt": "market"}
     assert opp.legs[1].limit_price == 0.88 and opp.legs[0].limit_price == pytest.approx(0.04)
+
+
+def test_pair_of_bets_never_counts_two_limit_fills():
+    """29.12 (owner's screenshot): YES asks from .042 and NO asks from .970 (1.012: a loss) shown as +$5.77
+    because both legs were priced as filled limits (.020 + .950)."""
+    pm = contract(venue="polymarket", yes_bid=0.019, yes_ask=0.042)
+    pm.tick = 0.001
+    ks = contract(venue="kalshi", yes_bid=0.03, yes_ask=0.06)              # NO bid .94, ask .97
+    c = Config(coins={}, venues={}, filters=Filters(), execution="maker")
+    asks = [Level(0.042, 505)], [Level(0.97, 198)]
+    assert price_cross(pm, ks, *asks, c, NOW, "taker") is None
+    assert price_cross(pm, ks, *asks, c, NOW, "maker") is None             # not worth showing at all
+    opp = price_cross(pm, ks, *asks, replace(c, cross_min_profit=0.0), NOW, "maker")
+    # one limit, the other leg at its ask
+    assert sorted(opp.leg_exec.values()) == ["limit", "market"]
+    assert opp.min_profit < 3 and passes(opp, c.filters)               # too little to be shown
+    assert limit_only(opp) and "⏳ лімітом" in channel.one_line(opp)
+    assert any("лімітка" in w for w in warnings(opp))
 
 
 def test_quotes_synced_from_books_and_broken_quotes_rejected():
