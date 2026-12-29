@@ -186,6 +186,22 @@ jobs:
               && echo "backup-$(date -u +%a) saved" || echo "::warning::daily backup failed"
           fi
 
+      - name: Check the page's Kalshi relay (status codes only, the address stays masked)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          RELAY_URL: ${{ secrets.RELAY_URL }}
+        run: |
+          host=$(python -c "from crypto_arb import live; print(live.relay_origin())")
+          [ -n "$host" ] || { echo "no RELAY_URL"; exit 0; }
+          t=$(curl -s -m 10 "https://api.elections.kalshi.com/trade-api/v2/markets?limit=1&status=open&series_ticker=KXBTCD" \
+            | python -c "import json,sys; print(json.load(sys.stdin)['markets'][0]['ticker'])")
+          code=$(curl -s -m 15 -o rb.txt -D rh.txt -w '%{http_code}' -H "Origin: https://nazarus15.github.io" "$host/api/book?t=$t" || true)
+          echo "relay book $t: HTTP $code, $(grep -ic '^access-control-allow-origin' rh.txt) CORS header, $(wc -c < rb.txt) bytes"
+          grep -iE '^(x-vercel-error|x-vercel-cache|x-vercel-id|content-type|location):' rh.txt | cut -c1-60 || true
+          if [ "$code" != 200 ]; then head -c 160 rb.txt | tr -d '\r\n'; echo; echo "::warning::Kalshi relay for the page: HTTP $code"; fi
+          rm -f rb.txt rh.txt
+
       - name: Build pages
         if: ${{ !cancelled() && steps.gate.outputs.deploy == 'true' }}
         env:
