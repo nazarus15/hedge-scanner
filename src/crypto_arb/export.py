@@ -127,8 +127,7 @@ function flt(b){document.querySelectorAll('.bar button').forEach(x=>x.classList.
 const c=b.dataset.c;document.querySelectorAll('tr.row[data-c]').forEach(r=>{const h=c&&r.dataset.c!==c;
 r.hidden=h;if(h){r.nextElementSibling.hidden=true;r.classList.remove('open')}})}
 addEventListener('DOMContentLoaded',()=>{const id=location.hash.slice(1),r=id&&document.getElementById(id);
-if(r){tg(r);r.scrollIntoView({block:'center'});r.classList.add('hl')}
-setInterval(()=>{if(!document.querySelector('tr.row.open,details.more[open],#modal:not([hidden])'))location.reload()},300000)});
+if(r){tg(r);r.scrollIntoView({block:'center'});r.classList.add('hl')}});
 """
 
 
@@ -687,7 +686,7 @@ def _status(run, health: dict) -> str:
     src = ("<span class='chip src'><span class=dot></span>усі джерела</span>" if not down else
            f"<span class='chip src' title='{escape(', '.join(down), quote=True)}'><span class='dot bad'></span>"
            f"<b>{len(down)}</b> не відповідає: {escape(', '.join(down))}</span>")
-    return f"<span class=chip>оновлено <b>{_ago(run['ts'])}</b></span>{src}"
+    return f"<span class=chip>скан <b data-ts='{escape(run["ts"], quote=True)}'>{_ago(run["ts"])}</b></span>{src}"
 
 
 def _more(title: str, body: str) -> str:
@@ -775,7 +774,7 @@ def render(db) -> str:
                             + ([("sec-ladder", "Драбина", len(ladder))] if ladder else [])
                             + ([("sec-digital", "Проти спреду", len(digital))] if digital else [])
                             + [("sec-more", "Більше", None)])
-        body = (ticker + kpis + (live.STATUS if deals else "") + bar
+        body = (ticker + kpis + live.STATUS + bar
                 + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges),
                            "sec-hedge")
                 + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross), "sec-cross")
@@ -800,16 +799,16 @@ def render(db) -> str:
                          _almost(stats["almost"])) if stats.get("almost") else "")
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))
                 + _more("Стан сканера", tech)
-                + _more("Як читати", GLOSSARY) + "</section>" + (live.block(deals) if deals else ""))
+                + _more("Як читати", GLOSSARY) + "</section>" + live.block(deals))
     now = datetime.now(UTC).strftime("%d.%m.%Y %H:%M")
     return f"""<!doctype html><html lang=uk><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Crypto arb · ставки ↔ опціони</title>
-{FONTS}<style>{CSS}{nav.CSS}{live.CSS}</style><script>{JS}{nav.JS}{live.RELOAD}</script></head><body>
-{nav.bar("deals", nav.counts(db), head)}{secs}<main>
+{FONTS}<style>{CSS}{nav.CSS}{live.CSS}</style><script>{JS}{nav.JS}</script></head><body>
+{nav.bar("deals", nav.counts(db), head)}{secs}<main data-v={live.version(JS, nav.JS, CSS)}>
 {body}
 <p class=foot>Згенеровано {now} UTC. Скринінг, не торговий сигнал. Рішення і виконання — вручну.
 <a href="../">Турнірний сканер →</a></p>
-</main></body></html>"""
+</main>{live.script()}</body></html>"""
 
 
 def export(db, out: str | Path) -> Path:

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from test_crypto_arb import NOW, contract, option
 
-from crypto_arb import live, storage
+from crypto_arb import export, live, nav, storage
 from crypto_arb.config import Config, Filters
 from crypto_arb.cross import price_cross
 from crypto_arb.engine import price_pair
@@ -90,3 +90,11 @@ def test_page_embeds_live_data_safely(tmp_path):
     data = page.split("id=livedata>")[1].split("</script>")[0]
     assert json.loads(data)[0]["id"] == opp.anchor and "\\u003c/script>1" in data
     assert "id=livebar" in page and "Адреса для Kalshi" in page
+
+
+def test_page_is_never_reloaded_on_a_timer():
+    """29.12 (owner): the numbers and the list change in place; the one reload is for a new page code."""
+    assert "location.reload" not in export.JS and "300000" not in export.JS
+    assert live.PAGE.count("location.reload") == 1 and "dataset.v!==" in live.PAGE
+    assert "window.secSpy" in nav.JS
+    assert live.version("a") != live.version("b")

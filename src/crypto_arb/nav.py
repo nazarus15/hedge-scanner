@@ -163,11 +163,11 @@ addEventListener('DOMContentLoaded',()=>{mobLabels();new MutationObserver(()=>mo
 (function(){const keys={'1':'./','2':'trade.html','3':'sim.html','4':'guide.html'};
 addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test((e.target||{}).tagName||''))return;
 const h=keys[e.key];if(h){location.href=h}});
-addEventListener('DOMContentLoaded',()=>{const links=[...document.querySelectorAll('.secnav a')];if(!links.length)return;
+let io;window.secSpy=()=>{if(io)io.disconnect();const links=[...document.querySelectorAll('.secnav a')];if(!links.length)return;
 const m=new Map(links.map(a=>[a.dataset.s,a]));const seen=new Map();
-const io=new IntersectionObserver(es=>{es.forEach(e=>seen.set(e.target.id,e.isIntersecting?e.boundingClientRect.top:null));
+io=new IntersectionObserver(es=>{es.forEach(e=>seen.set(e.target.id,e.isIntersecting?e.boundingClientRect.top:null));
 let best=null,top=1e9;seen.forEach((t,id)=>{if(t!==null&&Math.abs(t)<top){top=Math.abs(t);best=id}});
 if(best){links.forEach(a=>a.classList.toggle('on',a.dataset.s===best));const a=m.get(best);
 a&&a.parentElement.scrollTo({left:a.offsetLeft-24,behavior:'smooth'})}},{rootMargin:'-120px 0px -55% 0px'});
-m.forEach((_,id)=>{const el=document.getElementById(id);el&&io.observe(el)})})})();
+m.forEach((_,id)=>{const el=document.getElementById(id);el&&io.observe(el)})};addEventListener('DOMContentLoaded',secSpy)})();
 """

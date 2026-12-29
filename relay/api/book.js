@@ -1,6 +1,6 @@
 // Public order book of ONE Kalshi market for the scanner's page: Kalshi answers servers, not other sites' pages.
 //   GET /api/book?t=<ticker>    no token: public data, one path, one host, readable only by the scanner's page
-// Cached 15 s at the edge: any number of open pages costs one call per market per 15 s (free plan: 1M a month,
+// Cached 8 s at the edge: any number of open pages costs one call per market per 8 s (free plan: 1M a month,
 // shared with the scan's own relay).
 const ORIGIN = "https://nazarus15.github.io";
 
@@ -15,7 +15,7 @@ module.exports = async (req, res) => {
       { redirect: "error", headers: { "User-Agent": "crypto-arb-scanner/0.1 (read-only)" } });
     const body = await r.text();
     res.setHeader("Content-Type", "application/json");
-    res.setHeader("Cache-Control", r.ok ? "public, max-age=0, s-maxage=15" : "no-store");
+    res.setHeader("Cache-Control", r.ok ? "public, max-age=0, s-maxage=8" : "no-store");
     return res.status(r.status).send(body);
   } catch (e) {
     return res.status(502).send("upstream error");
