@@ -57,6 +57,11 @@ def cmd_scan(a) -> int:
     for v, h in res.health.items():
         if not h["ok"]:
             print(f"::warning::{v}: {h['error'][:150]}")
+    for g in res.stats.get("almost", []):
+        print(f"  almost covered: {g['coin']} {g['kind']} {g['level']:g} {g['venue']} NO {g['no']:.3f} + "
+              f"{g['opt_venue']} {g['opt']} ask {g['ask']:.2f} x {g['ask_size']:g} | cap {g['capital']:.0f} "
+              f"no touch {g['quiet']:+.2f} touch {g['touched']:+.2f} gap {g['gap_h']:.0f} h {g['prob']:.2%} "
+              f"result {g['result']:+.2f}")
     for o in res.opportunities[:10] + res.cross[:5] + res.digital[:5] + res.ladder[:5] + res.mirror[:5]:
         print(f"  {o.strategy} {o.coin} {o.contract.title[:60]} cap ${o.capital:,.0f} "
               f"min ${o.min_profit:,.2f} APR {o.apr:.0%}")

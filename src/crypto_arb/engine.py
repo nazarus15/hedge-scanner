@@ -597,6 +597,7 @@ def best_per_contract(opps: list[Opportunity]) -> list[Opportunity]:
 def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     """venues: an adapter with contracts(coin, spec), options(coin, spec), spots(coins), book(contract),
     opt_asks(option); exceptions are recorded per venue in result.health and never stop the scan."""
+    from . import gapwatch
     from .cross import cross_venue
 
     now = now or datetime.now(UTC)
@@ -606,6 +607,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     priced: list[Opportunity] = []
     st = {"contracts": 0, "options": 0, "pairs_checked": 0, "pairs_priced": 0}
     gaps: list[dict] = []
+    almost: list[tuple] = []
     digital: list[Opportunity] = []
     for coin, spec in cfg.coins.items():
         far = now + timedelta(days=f.max_days_left)
@@ -626,6 +628,9 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
         for c in contracts:
             if contract_ok(c, spot, f, now):
                 continue
+            g = gapwatch.find(c, options, f, now)
+            if g:
+                almost.append((g[0], c, g[1], spot))
             cands = candidates(c, options, f, cfg.execution, now)
             st["pairs_checked"] += 1
             if not cands:
@@ -698,6 +703,7 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
     for o in [*res.opportunities, *res.rejected, *res.cross, *res.ladder]:
         real_legs(o)
     gaps.sort(key=lambda g: -g["ratio"])
+    st["almost_found"], st["almost"] = len(almost), gapwatch.price(almost, venues, f, now)
     st["vol_gaps"] = gaps[:12] + [g for g in gaps[-12:] if g not in gaps[:12]]   # both ends
     res.stats = st
     return res

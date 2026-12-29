@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from crypto_arb import channel, fees, fill, nav, pricing, sim, storage
+from crypto_arb import channel, export, fees, fill, gapwatch, nav, pricing, sim, storage
 from crypto_arb.alerts import dispatch, format_opportunity, limit_only, should_alert, warnings
 from crypto_arb.collectors import binance, bybit, deribit, kalshi, okx, polymarket
 from crypto_arb.config import Config, Filters, load
@@ -807,6 +807,28 @@ def test_market_beats_a_limit_that_will_hardly_fill():
     assert pick_execution(mk, tk, f) is mk
     mk.fill = "low"
     assert pick_execution(mk, tk, f) is tk
+
+
+def test_pair_dropped_only_by_the_full_cover_rule_is_explained():
+    """29.12: a signal from elsewhere (Kalshi NO .95 to 09.01 04:59, call expiring 08.01 08:00, "+$92 either
+    way") was missing without a word. Now it is priced and listed; with the gap it loses."""
+    now = datetime(2026, 12, 29, 11, 41, tzinfo=UTC)
+    c = replace(contract(venue="kalshi", yes_bid=0.05, yes_ask=0.06), kind=TOUCH_UP, level=60000.0,
+                window_end=datetime(2027, 1, 9, 4, 59, tzinfo=UTC))
+    o = replace(option(strike=56000, ask=140.0, bid=130.0), opt_type="call", index=48253.0, mark_iv=0.58,
+                expiry=datetime(2027, 1, 8, 8, tzinfo=UTC), settlement="linear", ask_size=5.0)
+    f = Filters()
+    assert not candidates(c, [o], f, now=now)
+    e, got = gapwatch.find(c, [o], f, now)
+    assert e > 0 and got is o
+    assert gapwatch.find(c, [replace(o, expiry=datetime(2027, 1, 9, 8, tzinfo=UTC))], f, now) is None  # full
+    assert gapwatch.find(c, [replace(o, expiry=datetime(2027, 1, 7, 8, tzinfo=UTC))], f, now) is None  # 45 h
+    v = SimpleNamespace(book=lambda _c: ([Level(0.95, 12000)], [Level(0.06, 4000)]),
+                        opt_asks=lambda _o: [Level(140.0, 2.6)])
+    (row,) = gapwatch.price([(e, c, o, 48253.0)], v, f, now)
+    assert row["quiet"] > 0 > row["result"] and round(row["gap_h"]) == 21
+    page = export._almost([row])
+    assert "BTC ↑60,000" in page and "21 год" in page
 
 
 def test_quotes_synced_from_books_and_broken_quotes_rejected():

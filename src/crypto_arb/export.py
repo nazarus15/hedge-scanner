@@ -584,6 +584,22 @@ def _near_rows(opps: list[dict]) -> str:
             f"{rows}</table></div>")
 
 
+def _almost(rows: list[dict]) -> str:
+    body = "".join(
+        f"<tr><td class=l><a href='{escape(safe_url(g['url']) or '#', quote=True)}' target=_blank>{escape(g['coin'])} "
+        f"{'↓' if g['kind'] == 'touch_down' else '↑'}{g['level']:,.6g}</a> <small>{_v(g['venue'])} · {_date(g['end'])}"
+        f"</small></td><td>{g['no']:.3f}</td><td class=l>{escape(g['opt'])} <small>{_v(g['opt_venue'])} · "
+        f"${g['ask']:,.2f}</small></td><td>${g['capital']:,.0f}</td>"
+        f"<td class={_cls(g['quiet'])}>{_money(g['quiet'])}</td><td class={_cls(g['touched'])}>{_money(g['touched'])}</td>"
+        f"<td class=warn>{g['gap_h']:.0f} год · {g['prob']:.1%}</td>"
+        f"<td class={_cls(g['result'])}><b>{_money(g['result'])}</b></td></tr>" for g in rows)
+    return ("<p class=muted>Опціон закінчується раніше за ставку. Якщо ціна торкнеться рівня в цей проміжок, можна "
+            "втратити майже весь капітал. Тому це не угоди: у канал і симуляцію вони не потрапляють. «З ризиком» — "
+            "гірша з двох гілок мінус середня втрата за цей проміжок.</p>"
+            "<div class=tbl><table><tr><th class=l>Ставка</th><th>NO</th><th class=l>Опціон</th><th>Капітал</th>"
+            "<th>Не торкн.</th><th>Торкн.</th><th>Без захисту</th><th>З ризиком</th></tr>" + body + "</table></div>")
+
+
 def _vol_gaps(gaps: list[dict]) -> str:
     if not gaps:
         return "<p class=muted>Немає даних.</p>"
@@ -762,6 +778,8 @@ def render(db) -> str:
                 + (_more(f"Ризиковий напрям між майданчиками <span class=dim>{len(risky)}</span>",
                          "<p class=muted>YES Kalshi + NO Polymarket: торкання лише на Binance програє обидві ноги. "
                          "У канал не потрапляють.</p>" + _pair_rows(risky)) if risky else "")
+                + (_more(f"Опціон закінчується раніше за ставку <span class=dim>{len(stats['almost'])}</span>",
+                         _almost(stats["almost"])) if stats.get("almost") else "")
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))
                 + _more("Стан сканера", tech)
                 + _more("Як читати", GLOSSARY) + "</section>")
