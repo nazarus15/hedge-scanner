@@ -4,7 +4,7 @@ rewrites the numbers in place. A new scan replaces the list in place too: the pa
 
 Polymarket, Deribit, OKX, Bybit and Binance are asked directly (public endpoints, no keys). Kalshi refuses other
 sites' pages, so its books come through relay/api/book.js: the page carries the relay's host (the owner agreed on
-29.12; never the token), a host entered on the page goes first. The scan still decides WHICH deals are listed; this only says what they are worth now. No orders."""
+29.12; never the token), a host once typed in the browser counts only without it. The scan still decides WHICH deals are listed; this only says what they are worth now. No orders."""
 
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ const num=x=>+x,NAME={kalshi:'Kalshi',polymarket:'Polymarket',deribit:'Deribit',
 const asc=b=>b.filter(l=>l[0]>0&&l[1]>0).sort((a,b)=>a[0]-b[0]),desc=b=>asc(b).reverse();
 const fx=(x,d)=>x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const sg=(x,n)=>x.toLocaleString('en-US',{maximumSignificantDigits:n}),usd=x=>(x>=0?'+':'−')+'$'+fx(Math.abs(x),2),u0=x=>'$'+fx(x,0);
-const left=d=>d<2?fx(d*24,0)+' год':fx(d,1)+' дн',relay=()=>localStorage.getItem(KEY)||(document.getElementById('livedata')||{dataset:{}}).dataset.relay||'';
+const left=d=>d<2?fx(d*24,0)+' год':fx(d,1)+' дн',relay=()=>(document.getElementById('livedata')||{dataset:{}}).dataset.relay||localStorage.getItem(KEY)||'';
 function load(){const e=document.getElementById('livedata');D=e?JSON.parse(e.textContent):[];gen++}
 window.liveSet=function(){const v=prompt('Адреса твого проєкту на Vercel (Domains), наприклад https://….vercel.app',relay());
 if(v===null)return;if(!v.trim()){localStorage.removeItem(KEY);tick(1);return}
@@ -142,9 +142,11 @@ const p=(Q[v]||Promise.resolve()).then(()=>ask(v,url));C[url]={t:Date.now(),p};
 Q[v]=p.catch(()=>{}).then(()=>new Promise(r=>setTimeout(r,GAP)));p.catch(()=>{delete C[url]});return p}
 async function ask(v,url){const h=H[v];if(h&&h.until>Date.now())throw new Error(h.why);
 const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
-try{const r=await fetch(url,{signal:c.signal,cache:'no-store',credentials:'omit'});if(!r.ok)throw new Error('HTTP '+r.status);
+try{const r=await fetch(url,{signal:c.signal,cache:'no-store',credentials:'omit'});if(!r.ok){const e=new Error('HTTP '+r.status);e.http=r.status;throw e}
 const j=await r.json();H[v]=null;return j}
-catch(e){const n=(h?h.n:0)+1,w=NAME[v]+' не відповідає';H[v]={n,why:w,until:Date.now()+Math.min(300000,15000*Math.pow(2,n-1))};throw new Error(w)}
+catch(e){const w=NAME[v]+' не відповідає ('+(e.http?'код '+e.http:e.name==='AbortError'?'понад 8 с':'з’єднання заблоковано')+')';
+if(e.http===400||e.http===404)throw new Error(w);const n=(h?h.n:0)+1;   // that market only, not the venue
+H[v]={n,why:w,until:Date.now()+Math.min(60000,5000*Math.pow(2,n-1))};throw new Error(w)}
 finally{clearTimeout(t)}}
 async function bet(l){const no=l.side==='no';
 if(l.v==='kalshi'){if(!relay())throw new Error('Kalshi: потрібна адреса');

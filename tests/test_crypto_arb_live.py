@@ -103,6 +103,13 @@ def test_only_the_relay_host_reaches_the_page(monkeypatch):
     assert live.relay_origin() == "" and "<button" in live.status()
 
 
+def test_the_published_relay_beats_an_address_kept_in_the_browser():
+    """29.12: "Kalshi не відповідає", the relay answered 200: an address kept in the browser went first,
+    and the button to correct it was gone."""
+    line = next(x for x in live.PAGE.splitlines() if "relay=()=>" in x)
+    assert line.index("dataset.relay") < line.index("localStorage.getItem(KEY)")
+
+
 def test_page_is_never_reloaded_on_a_timer():
     """29.12 (owner): the numbers and the list change in place; the one reload is for a new page code."""
     assert "location.reload" not in export.JS and "300000" not in export.JS
