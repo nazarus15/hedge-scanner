@@ -117,5 +117,43 @@
   },
   "id": "amy8ldch565v1",
   "ts": "2026-12-29T10:57:13.577Z"
+ },
+ {
+  "kind": "sim_settings",
+  "settings": {
+   "on": true,
+   "early_close": true,
+   "types": [
+    "reverse_hedge",
+    "cross_venue"
+   ],
+   "bets": [
+    "polymarket",
+    "kalshi"
+   ],
+   "options": [
+    "deribit",
+    "okx",
+    "bybit",
+    "binance"
+   ],
+   "coins": [],
+   "size": 0,
+   "days_min": 0,
+   "days_max": 400,
+   "cap_min": 0,
+   "cap_max": 0,
+   "profit_min": 0,
+   "roi_min": 0,
+   "apr_min": 0,
+   "dist_min": 2,
+   "loss_max": 0,
+   "max_level": 2,
+   "max_open": 0,
+   "max_total": 0,
+   "early_gain": 0
+  },
+  "id": "amy8ldiqvqoyq",
+  "ts": "2026-12-29T10:57:21.703Z"
  }
 ]
