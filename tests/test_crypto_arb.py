@@ -817,6 +817,18 @@ def test_long_bets_below_the_yearly_rate_are_kept_and_listed(tmp_path):
     assert not is_long(o, f)
 
 
+def test_plan_line_names_units_total_and_worst_price():
+    """29.12 (owner: "what does 440 x 0.32 mean"): coins, dollars, and the highest price the plan pays."""
+    d = _opp().to_dict()
+    d["option"]["settlement"] = "linear"
+    d["legs"][1].update(limit_price=0.35, est_cost_usd=140.8)
+    assert "= $141, середня ціна; лімітка не вище $0.35<" in export._cap(d, 1, 0.32, 2)
+    assert "лімітка" not in export._cap(d, 1, 0.35, 2)                     # one level: nothing to add
+    d["option"].update(settlement="inverse", index=48000.0)
+    d["legs"][1]["limit_price"] = 0.017
+    assert "не вище $816" in export._cap(d, 1, 800.0, 2)
+
+
 def test_market_beats_a_limit_that_will_hardly_fill():
     f = Filters()
     mk, tk = _opp(), _opp()

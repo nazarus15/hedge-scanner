@@ -89,9 +89,10 @@ def steps(o: Opportunity) -> list[str]:
                 f"NO{na} на {_a(oc.url, _v(oc.venue))} — {n:,.0f} × {o.cost_option / n:.3f} · "
                 f"{_how(o, 'opt')}"]
     op = o.option
-    out = [f"NO на {_a(c.url, _v(c.venue))} — {n:,.2f} × {o.cost_bet / n:.3f} · {_how(o, 'bet')}",
-           f"{op.opt_type} {_opt(op)} ({_v(op.venue)}) — {o.option_qty:g} × "
-           f"${o.cost_option / o.option_qty:,.2f} · {_how(o, 'opt')}"]
+    out = [f"NO на {_a(c.url, _v(c.venue))} — {n:,.2f} × {o.cost_bet / n:.3f} "
+           f"= ${o.cost_bet:,.0f} · {_how(o, 'bet')}",
+           f"{op.opt_type} {_opt(op)} ({_v(op.venue)}) — {o.option_qty:g} {escape(o.coin)} × "
+           f"${o.cost_option / o.option_qty:,.2f} = ${o.cost_option:,.0f} · {_how(o, 'opt')}"]
     if o.recovery_level:
         sign = "≤" if c.kind == TOUCH_DOWN else "≥"
         out.append(f"торкнулось — продай опціон, без збитку поки {escape(o.coin)} {sign} "

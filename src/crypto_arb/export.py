@@ -467,6 +467,17 @@ def _optlink(op: dict) -> str:
     return f"<a href='{escape(url, quote=True)}' target=_blank>{name}</a>" if url else name
 
 
+def _cap(o: dict, i: int, avg: float, digits: int) -> str:
+    """After 'quantity x average price': the total, and the worst price of the plan when the order takes
+    several levels of the book (a limit order at the average would fill only partly)."""
+    lg = o["legs"][i]
+    worst, usd = lg["limit_price"], lg["est_cost_usd"]
+    if (o["option"] or {}).get("settlement") == "inverse" and i == 1:
+        worst *= o["option"]["index"]                 # the leg's price is in the coin
+    top = f", середня ціна; лімітка не вище {'$' if i else ''}{worst:,.4g}" if worst > avg * 1.002 else ""
+    return f" <span class=muted>= ${usd:,.0f}{top}</span>"
+
+
 def _hedge_rows(opps: list[dict]) -> str:
     rows = []
     for o in opps:
@@ -474,8 +485,8 @@ def _hedge_rows(opps: list[dict]) -> str:
         no_px = o["cost_bet"] / o["n_contracts"]
         opt_px = o["cost_option"] / o["option_qty"] if o["option_qty"] else 0.0
         steps = [f"Купити <b>NO</b> на <a href='{escape(safe_url(c['url']) or '#', quote=True)}' target=_blank>{_v(c['venue'])}</a>: "
-                 f"{o['n_contracts']:,.2f} × {no_px:.3f} {_tag_how(o, 'bet')}",
-                 f"Купити <b>{escape(op.get('opt_type', ''))}</b> {_optlink(op)} на {_v(op.get('venue', ''))}: {o['option_qty']:g} × ${opt_px:,.2f} {_tag_how(o, 'opt')}"]
+                 f"{o['n_contracts']:,.2f} × {no_px:.3f} {_tag_how(o, 'bet')}{_cap(o, 0, no_px, 3)}",
+                 f"Купити <b>{escape(op.get('opt_type', ''))}</b> {_optlink(op)} на {_v(op.get('venue', ''))}: {o['option_qty']:g} {escape(o['coin'])} × ${opt_px:,.2f} {_tag_how(o, 'opt')}{_cap(o, 1, opt_px, 2)}"]
         if o.get("recovery_level"):
             sign = "≥" if c["kind"] == "touch_up" else "≤"
             steps.append(f"Торкнулось — продати опціон; без збитку, поки {escape(o['coin'])} {sign} "
