@@ -188,6 +188,8 @@ jobs:
 
       - name: Build pages
         if: ${{ !cancelled() && steps.gate.outputs.deploy == 'true' }}
+        env:
+          RELAY_URL: ${{ secrets.RELAY_URL }}        # only its host goes into the page (live.relay_origin)
         run: |
           if [ -f data/scanner.db ]; then
             python -m hedge_scanner dashboard --export site/index.html || echo "::warning::dashboard failed"

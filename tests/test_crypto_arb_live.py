@@ -79,7 +79,8 @@ def test_a_smaller_order_can_guarantee_more_than_the_plan():
     assert r["best"]["q"] == pytest.approx(0.3) and r["best"]["g"] > r["full"]["g"]
 
 
-def test_page_embeds_live_data_safely(tmp_path):
+def test_page_embeds_live_data_safely(tmp_path, monkeypatch):
+    monkeypatch.delenv("RELAY_URL", raising=False)
     c, o = contract(), option(ask=400, bid=380)
     c = replace(c, no_token="</script>1")
     opp, _ = price_pair(c, o, [Level(0.87, 900)], [Level(400.0, 5.0)], 70000.0, F, NOW, "taker")
@@ -87,9 +88,19 @@ def test_page_embeds_live_data_safely(tmp_path):
     storage.save_run(db, SimpleNamespace(started=datetime.now(UTC), stats={}, health={}, spots={},
                                          opportunities=[opp], cross=[], rejected=[]))
     page = render(db)
-    data = page.split("id=livedata>")[1].split("</script>")[0]
+    data = page.split("id=livedata data-relay=''>")[1].split("</script>")[0]
     assert json.loads(data)[0]["id"] == opp.anchor and "\\u003c/script>1" in data
     assert "id=livebar" in page and "Адреса для Kalshi" in page
+
+
+def test_only_the_relay_host_reaches_the_page(monkeypatch):
+    monkeypatch.setenv("RELAY_URL", "https://u:secret@relay.example.app/api/get?token=secret")
+    monkeypatch.setenv("RELAY_TOKEN", "secret")
+    html = live.block([]) + live.status() + live.script()
+    assert "data-relay='https://relay.example.app'" in html and "secret" not in html
+    assert "<button" not in live.status()                       # nothing left to enter
+    monkeypatch.setenv("RELAY_URL", "http://relay.example.app")
+    assert live.relay_origin() == "" and "<button" in live.status()
 
 
 def test_page_is_never_reloaded_on_a_timer():

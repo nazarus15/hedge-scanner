@@ -774,7 +774,7 @@ def render(db) -> str:
                             + ([("sec-ladder", "Драбина", len(ladder))] if ladder else [])
                             + ([("sec-digital", "Проти спреду", len(digital))] if digital else [])
                             + [("sec-more", "Більше", None)])
-        body = (ticker + kpis + live.STATUS + bar
+        body = (ticker + kpis + live.status() + bar
                 + _section("Зворотний хедж", "NO на торкання + опціон", len(hedges), _hedge_rows(hedges),
                            "sec-hedge")
                 + _section("Між майданчиками", "Polymarket ↔ Kalshi", len(cross), _pair_rows(cross), "sec-cross")

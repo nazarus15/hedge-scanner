@@ -3,13 +3,17 @@ books of the deals it lists, re-prices each plan with the scan's formulas (parit
 rewrites the numbers in place. A new scan replaces the list in place too: the page never has to be reloaded.
 
 Polymarket, Deribit, OKX, Bybit and Binance are asked directly (public endpoints, no keys). Kalshi refuses other
-sites' pages, so its books come through relay/api/book.js; the owner enters that address once, it stays in the
-browser. The scan still decides WHICH deals are listed; this only says what they are worth now. No orders."""
+sites' pages, so its books come through relay/api/book.js: the page carries the relay's host (the owner agreed on
+29.12; never the token), a host entered on the page goes first. The scan still decides WHICH deals are listed; this only says what they are worth now. No orders."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+from html import escape
+from urllib.parse import urlsplit
 
 from . import fees
 
@@ -52,7 +56,19 @@ def block(deals: list[dict]) -> str:
     """What the script needs to know about the listed deals."""
     specs = [s for s in map(spec, deals) if s]
     data = json.dumps(specs, ensure_ascii=False).replace("<", "\\u003c")
-    return f"<script type='application/json' id=livedata>{data}</script>"
+    return f"<script type='application/json' id=livedata data-relay='{escape(relay_origin(), quote=True)}'>{data}</script>"
+
+
+def relay_origin() -> str:
+    """https://host of RELAY_URL: no path, user or query, so nothing else of the secret can reach the page."""
+    u = urlsplit(os.getenv("RELAY_URL") or "")
+    ok = u.scheme == "https" and u.hostname and re.fullmatch(r"[a-z0-9.-]+", u.hostname)
+    return f"https://{u.hostname}" if ok else ""
+
+
+def status() -> str:
+    """The status line; the address is asked for only when the page does not have it."""
+    return STATUS if not relay_origin() else STATUS.partition("<button")[0] + "</p>"
 
 
 def script() -> str:
@@ -113,7 +129,7 @@ const num=x=>+x,NAME={kalshi:'Kalshi',polymarket:'Polymarket',deribit:'Deribit',
 const asc=b=>b.filter(l=>l[0]>0&&l[1]>0).sort((a,b)=>a[0]-b[0]),desc=b=>asc(b).reverse();
 const fx=(x,d)=>x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const sg=(x,n)=>x.toLocaleString('en-US',{maximumSignificantDigits:n}),usd=x=>(x>=0?'+':'−')+'$'+fx(Math.abs(x),2),u0=x=>'$'+fx(x,0);
-const left=d=>d<2?fx(d*24,0)+' год':fx(d,1)+' дн',relay=()=>localStorage.getItem(KEY)||'';
+const left=d=>d<2?fx(d*24,0)+' год':fx(d,1)+' дн',relay=()=>localStorage.getItem(KEY)||(document.getElementById('livedata')||{dataset:{}}).dataset.relay||'';
 function load(){const e=document.getElementById('livedata');D=e?JSON.parse(e.textContent):[];gen++}
 window.liveSet=function(){const v=prompt('Адреса твого проєкту на Vercel (Domains), наприклад https://….vercel.app',relay());
 if(v===null)return;if(!v.trim()){localStorage.removeItem(KEY);tick(1);return}
