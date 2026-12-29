@@ -16,6 +16,7 @@ from crypto_arb.cross import pairs, price_cross
 from crypto_arb.engine import (
     candidates,
     contract_ok,
+    is_long,
     limit_price,
     max_gap_days,
     option_matches,
@@ -798,6 +799,19 @@ def test_unlikely_limit_is_folded_on_the_page_and_not_posted(tmp_path):
     assert "Зараз немає хеджів" in page and nav.counts(db)["deals"] == 0
 
 
+def test_long_bets_below_the_yearly_rate_are_kept_and_listed(tmp_path):
+    f, o = Filters(), _opp()
+    o.days = 367.0
+    assert o.min_profit >= 5 and o.apr < f.min_apr and is_long(o, f)
+    o.reject = passes(o, f)
+    db = storage.connect(tmp_path / "a.db")
+    storage.save_run(db, SimpleNamespace(started=datetime.now(UTC), stats={}, health={}, spots={},
+                                         opportunities=[], cross=[], rejected=[o]))
+    assert "Довгі ставки на 2027 рік" in render(db)
+    o.days = 20.0
+    assert not is_long(o, f)
+
+
 def test_market_beats_a_limit_that_will_hardly_fill():
     f = Filters()
     mk, tk = _opp(), _opp()
@@ -819,16 +833,39 @@ def test_pair_dropped_only_by_the_full_cover_rule_is_explained():
                 expiry=datetime(2027, 1, 8, 8, tzinfo=UTC), settlement="linear", ask_size=5.0)
     f = Filters()
     assert not candidates(c, [o], f, now=now)
-    e, got = gapwatch.find(c, [o], f, now)
+    ((e, got),) = gapwatch.find(c, [o], f, now)
     assert e > 0 and got is o
-    assert gapwatch.find(c, [replace(o, expiry=datetime(2027, 1, 9, 8, tzinfo=UTC))], f, now) is None  # full
-    assert gapwatch.find(c, [replace(o, expiry=datetime(2027, 1, 7, 8, tzinfo=UTC))], f, now) is None  # 45 h
+    assert gapwatch.find(c, [replace(o, expiry=datetime(2027, 1, 9, 8, tzinfo=UTC))], f, now) == []  # full
+    assert gapwatch.find(c, [replace(o, expiry=datetime(2027, 1, 7, 8, tzinfo=UTC))], f, now) == []  # 45 h
     v = SimpleNamespace(book=lambda _c: ([Level(0.95, 12000)], [Level(0.06, 4000)]),
                         opt_asks=lambda _o: [Level(140.0, 2.6)])
     (row,) = gapwatch.price([(e, c, o, 48253.0)], v, f, now)
     assert row["quiet"] > 0 > row["result"] and round(row["gap_h"]) == 21
     page = export._almost([row])
     assert "BTC ↑60,000" in page and "21 год" in page
+
+
+def test_kalshi_which_first_market_is_a_no_only_touch():
+    """29.12: "BTC $25,000 before $100,000 by Dec 31, 2027" pays NO also when neither level is reached, so its
+    NO is at least a NO on "touch 25,000"; its YES is not "touch 25,000" (100,000 may come first)."""
+    m = {"ticker": "KXBTC25VS100-BTC-27DEC31",
+         "title": "Will BTC hit $25,000 before $100,000 by Dec 31, 2027?",
+         "close_time": "2028-01-01T04:59:00Z", "open_time": "2026-12-04T01:00:00Z", "status": "active",
+         "yes_bid_dollars": "0.3500", "yes_ask_dollars": "0.3600", "volume_24h_fp": "4996.16",
+         "rules_primary": "If BTC reaches $25,000 before reaching $100,000 ... resolves to Yes.",
+         "rules_secondary": "If neither threshold is reached by the deadline, the market resolves to No."}
+    c = kalshi.parse_versus(m, "BTC", "KXBTC25VS100")
+    assert (c.kind, c.level, c.no_only, round(c.no_ask, 2)) == (TOUCH_DOWN, 25000.0, True, 0.65)
+    assert kalshi.parse_versus(dict(m, rules_secondary=""), "BTC", "KXBTC25VS100") is None
+    up = kalshi.parse_versus(dict(m, title="Will SOL hit $90 before $45?"), "SOL", "KXSOL90VS45")
+    assert (up.kind, up.level) == (TOUCH_UP, 90.0)
+    names = [{"ticker": "KXBTC25VS100"}, {"ticker": "KXBTCD"}]
+    assert kalshi.series_candidates(names, "BTC") == ["KXBTC25VS100"]
+    # as the YES leg of a pair it is refused, as the NO leg it is fine
+    pm = contract(venue="polymarket", yes_bid=0.29, yes_ask=0.30)
+    cfg = Config(coins={}, venues={}, filters=Filters(), execution="taker")
+    assert price_cross(c, pm, [Level(0.36, 500)], [Level(0.60, 500)], cfg, NOW) is None
+    assert price_cross(pm, c, [Level(0.30, 500)], [Level(0.65, 500)], cfg, NOW) is not None
 
 
 def test_quotes_synced_from_books_and_broken_quotes_rejected():

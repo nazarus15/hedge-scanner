@@ -585,6 +585,14 @@ def real_legs(o: Opportunity) -> None:
                           "не менше за NO у кожному випадку; у плані бонус «свій рівень першим» не рахується")
 
 
+LONG_DAYS = 60.0
+
+
+def is_long(o: Opportunity, f: Filters) -> bool:
+    """A long bet that pays the minimum profit and fails only on the yearly rate."""
+    return o.days >= LONG_DAYS and passes(o, replace(f, min_apr=0.0)) is None
+
+
 def best_per_contract(opps: list[Opportunity]) -> list[Opportunity]:
     best: dict[str, Opportunity] = {}
     for o in opps:
@@ -622,15 +630,13 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
             continue
         res.spots.setdefault(coin, spot)
         for c in contracts:
-            g = vol_gap(c, options, spot, now)
+            g = vol_gap(c, options, spot, now) if c.yes_is_touch else None
             if g and 0.05 <= c.yes_bid <= 0.95:     # 1-tick prices make the implied vol meaningless
                 gaps.append(g)
         for c in contracts:
             if contract_ok(c, spot, f, now):
                 continue
-            g = gapwatch.find(c, options, f, now)
-            if g:
-                almost.append((g[0], c, g[1], spot))
+            almost += [(e, c, o, spot) for e, o in gapwatch.find(c, options, f, now)]
             cands = candidates(c, options, f, cfg.execution, now)
             st["pairs_checked"] += 1
             if not cands:
@@ -675,7 +681,8 @@ def scan(cfg: Config, venues, now: datetime | None = None) -> ScanResult:
             digital += _r2(coin, options, venues, f, now, res.health)
     best = best_per_contract(priced)
     res.opportunities = [o for o in best if passes(o, f) is None]
-    res.rejected = [o for o in best if passes(o, f) is not None][:30]
+    failed = [o for o in best if passes(o, f) is not None]       # best APR first ...
+    res.rejected = failed[:30] + [o for o in failed[30:] if is_long(o, f)]   # ... and the paying long bets
     for o in res.rejected:
         o.reject = passes(o, f) or ""
     res.cross = [o for o in cross_venue(res.contracts, venues, cfg, now) if passes(o, f) is None]

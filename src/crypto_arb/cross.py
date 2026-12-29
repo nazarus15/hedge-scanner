@@ -74,7 +74,7 @@ def one_limit(yes_c: Contract, no_c: Contract, f) -> tuple | None:
 
 
 def top_profit(yes_c: Contract, no_c: Contract, execution: str = "taker", f=None) -> float | None:
-    if yes_c.mult != 1.0:          # a "which first" synthetic is a NO only: its YES cannot be bought
+    if not yes_c.yes_is_touch:     # a "which first" synthetic is a NO only: its YES cannot be bought
         return None
     if execution == "maker":   # one leg by limit, or both at market
         vals = [top_profit(yes_c, no_c, "taker")]
@@ -119,7 +119,7 @@ def price_cross(yes_c: Contract, no_c: Contract, yes_asks: list[Level], no_asks:
                 now: datetime, execution: str = "taker") -> Opportunity | None:
     """taker: walk both ask books; maker: one resting limit a tick above the bid and the other leg at its ask
     (one_limit), sized by the volume offered at the best asks (the flow that can fill the limit)."""
-    if yes_c.mult != 1.0:          # a "which first" synthetic is a NO only: its YES cannot be bought
+    if not yes_c.yes_is_touch:     # a "which first" synthetic is a NO only: its YES cannot be bought
         return None
     leg_exec, chance = None, ""
     if execution == "maker":

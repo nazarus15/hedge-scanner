@@ -50,6 +50,14 @@ class Contract:
     mult: float = 1.0
     outcome: str = ""
 
+    # "L before H" market: its YES is not "touch L" (H first ends it), only its NO is a one-touch leg
+    no_only: bool = False
+
+    @property
+    def yes_is_touch(self) -> bool:
+        """The YES of this contract can be bought as "the level is touched"."""
+        return self.mult == 1.0 and not self.no_only
+
     @property
     def no_ask(self) -> float | None:
         return None if self.yes_bid is None else round(1.0 - self.yes_bid, 6)

@@ -41,7 +41,7 @@ def one_touch_rules(text: str) -> bool:
 def series_candidates(series: list[dict], coin: str) -> list[str]:
     """Crypto series of a coin whose ticker looks like a barrier series (MAX/MIN/PRICE/HIT/ABOVE...BY);
     markets are kept only if their rules read as one-touch (`discover(..., check_rules=True)`)."""
-    pat = re.compile(rf"^KX{coin}(MAX|MIN|PRICE|HIT|ABOVE)[A-Z0-9]*$")
+    pat = re.compile(rf"^KX{coin}((MAX|MIN|PRICE|HIT|ABOVE)[A-Z0-9]*|\d+VS\d+)$")
     return sorted({s["ticker"] for s in series if pat.match(s.get("ticker", ""))})
 
 
@@ -84,6 +84,35 @@ def parse_market(m: dict, coin: str, series: str) -> Contract | None:
     )
 
 
+def parse_versus(m: dict, coin: str, series: str) -> Contract | None:
+    """"Will BTC hit $25,000 before $100,000 by Dec 31, 2027?" -> a NO-only one-touch of the first level.
+
+    YES pays only if the first level comes first; the other level first, or neither by the deadline: NO. So
+    NO pays whenever "never touches the first level" does (and also if the other level came first): as the
+    bet leg of a hedge it is never worse than a plain NO. Its YES is weaker than "touches", so not used."""
+    q = re.search(r"hit \$([\d,.]*\d) before \$([\d,.]*\d)", m.get("title") or "")
+    rules = f"{m.get('rules_primary') or ''} {m.get('rules_secondary') or ''}".lower()
+    end = iso(m.get("close_time"))
+    if not q or not end or m.get("status") not in (None, "active", "open"):
+        return None
+    if not re.search(r"neither threshold is reached by the deadline, the market resolves to no\b", rules):
+        return None                       # the neither case must pay NO, in so many words
+    first, second = (float(x.replace(",", "")) for x in q.groups())
+    if first == second:
+        return None
+    yb, ya = _px(m, "yes_bid"), _px(m, "yes_ask")
+    return Contract(
+        venue="kalshi", coin=coin, kind=TOUCH_DOWN if first < second else TOUCH_UP, level=first,
+        window_start=iso(m.get("open_time")) or end, window_end=end, source=SRC_CF_TRIMMED,
+        market_id=m["ticker"], title=m.get("title", ""), url=f"https://kalshi.com/markets/{series.lower()}",
+        yes_bid=yb if yb else None, yes_ask=ya if ya and ya < 1 else None, family="first",
+        liquidity=fnum(m.get("open_interest_fp")), volume_24h_usd=_vol_usd(m),
+        tick=0.001 if "deci" in (m.get("price_level_structure") or "") else 0.01,
+        rules=f"{m.get('rules_primary') or ''}\n{m.get('rules_secondary') or ''}".strip()[:2000],
+        no_only=True,
+    )
+
+
 MAX_PAGES = 5
 
 
@@ -105,7 +134,11 @@ def discover(http: Http, coin: str, series_list: list[str], extra: list[str] = (
     """Configured series, plus auto-found ones (`extra`) whose markets must read as one-touch."""
     out = []
     for s in [*series_list, *[x for x in extra if x not in series_list]]:
+        versus = re.search(r"\dVS\d", s) is not None
         for m in markets(http, series_ticker=s, status="open"):
+            if versus:
+                out += [c for c in [parse_versus(m, coin, s)] if c]
+                continue
             if s not in series_list and not one_touch_rules(m.get("rules_primary", "")):
                 continue
             c = parse_market(m, coin, s)

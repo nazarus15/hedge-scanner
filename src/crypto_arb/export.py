@@ -712,6 +712,8 @@ def render(db) -> str:
             o["new"] = had_prev and o.get("since") == run["ts"]
         hedges = [o for o in opps if o["strategy"] == "reverse_hedge" and o["passed"]]
         near = [o for o in opps if o["strategy"] == "reverse_hedge" and not o["passed"]]
+        longs = sorted((o for o in near if o["days"] >= 60 and "APR" in (o.get("reject") or "")),
+                       key=lambda o: -o["apr"])
         allcross = [o for o in opps if o["strategy"] == "cross_venue"]
         cross = [o for o in allcross if safe_cross(o["contract"], o.get("other_contract"))]          # same set as the channel
         risky = [o for o in allcross if not safe_cross(o["contract"], o.get("other_contract"))]
@@ -778,6 +780,11 @@ def render(db) -> str:
                 + (_more(f"Ризиковий напрям між майданчиками <span class=dim>{len(risky)}</span>",
                          "<p class=muted>YES Kalshi + NO Polymarket: торкання лише на Binance програє обидві ноги. "
                          "У канал не потрапляють.</p>" + _pair_rows(risky)) if risky else "")
+                + (_more(f"Довгі ставки на 2027 рік: прибуткові, але APR нижчий за поріг "
+                         f"<span class=dim>{len(longs)}</span>",
+                         "<p class=muted>Прибуток у гіршій гілці додатний, але за рік це менше за мінімум у фільтрах. "
+                         "Капітал заморожений до дедлайну. У канал не потрапляють.</p>" + _hedge_rows(longs))
+                   if longs else "")
                 + (_more(f"Опціон закінчується раніше за ставку <span class=dim>{len(stats['almost'])}</span>",
                          _almost(stats["almost"])) if stats.get("almost") else "")
                 + _more("Розбіжність волатильності", _vol_gaps(stats.get("vol_gaps", [])))

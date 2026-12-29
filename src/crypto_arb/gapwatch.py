@@ -22,20 +22,20 @@ TOP = 10                 # order books are read for this many pairs a scan
 
 
 def find(c: Contract, options: list[OptionQuote], f: Filters,
-         now: datetime) -> tuple[float, OptionQuote] | None:
-    """Best (edge, option) of a contract among the options that only the full-cover rule rejects."""
+         now: datetime) -> list[tuple[float, OptionQuote]]:
+    """Per option venue, the best (edge, option) among those that only the full-cover rule rejects."""
     if not f.full_cover_only:
-        return None
+        return []
     loose = replace(f, full_cover_only=False, max_uncovered_days=MAX_GAP_DAYS, max_uncovered_frac=0.0,
                     min_cover_frac=MIN_COVER)
-    best = None
+    best: dict[str, tuple[float, OptionQuote]] = {}
     for o in options:
         if o.expiry >= c.window_end or not option_matches(c, o, loose, now) or option_matches(c, o, f, now):
             continue
         e = top_edge(c, o)
-        if e is not None and e > 0 and (best is None or e > best[0]):
-            best = (e, o)
-    return best
+        if e is not None and e > 0 and (o.venue not in best or e > best[o.venue][0]):
+            best[o.venue] = (e, o)
+    return list(best.values())
 
 
 def price(found: list[tuple[float, Contract, OptionQuote, float]], venues, f: Filters,

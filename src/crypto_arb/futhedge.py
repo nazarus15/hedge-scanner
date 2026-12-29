@@ -114,7 +114,7 @@ def scan(cfg, venues, contracts: list, options: list[OptionQuote], spots: dict,
     out = []
     for c in contracts:
         spot = spots.get(c.coin)
-        if not spot or not c.yes_ask or c.mult != 1.0 or contract_ok(c, spot, f, now):
+        if not spot or not c.yes_ask or not c.yes_is_touch or contract_ok(c, spot, f, now):
             continue
         days = (c.window_end - now).total_seconds() / 86400.0
         if not 1.0 <= days <= cfg.futures_max_days or not YES_RANGE[0] <= c.yes_ask <= YES_RANGE[1]:
