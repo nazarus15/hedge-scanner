@@ -15,7 +15,8 @@ import re
 from html import escape
 from urllib.parse import urlsplit
 
-from . import fees
+from . import fees, pricing
+from .config import Filters
 
 
 def _iso(t) -> str:
@@ -28,6 +29,14 @@ def _bet(c: dict, side: str) -> dict:
             "exp": c.get("fee_exponent") or 1.0}
 
 
+def _net(o: dict) -> float:
+    """Bets one coin of the option covers: what it brings at the touch without time value (engine.net_cover_of)."""
+    op, q = o["option"], o["option_qty"]
+    cov = abs(o["contract"]["level"] - op["strike"])
+    fee = pricing.option_sell_fee(op["fee_rate"], op["fee_cap"], cov, o["contract"]["level"], 1.0)
+    return min(pricing.net_cover(cov, Filters.touch_exit_haircut, fee), (o["profit_touched"] + o["capital"]) / q)
+
+
 def spec(o: dict) -> dict | None:
     """What the page needs to re-price a stored opportunity; None for strategies it does not follow."""
     n, le = o["n_contracts"], o.get("leg_exec") or {}
@@ -38,7 +47,7 @@ def spec(o: dict) -> dict | None:
         if lim("opt", 1.0) is not None:        # hedge_first off: a resting option order, not followed
             return None
         return {"id": o["anchor"], "k": "hedge", "end": _iso(c["window_end"]), "coin": o["coin"], "n": n, "q": q,
-                "cov": abs(o["contract"]["level"] - op["strike"]), "a": _bet(c, "no"),
+                "cov": _net(o), "a": _bet(c, "no"),
                 "lim": lim("bet", o["cost_bet"] / n), "plan": o["min_profit"],
                 # one coin of the option at the touch, net of the sale fee, as the scan valued it
                 "exit": (o["profit_touched"] + o["capital"]) / q, "gap": o.get("uncovered_prob") or 0.0,

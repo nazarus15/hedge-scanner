@@ -97,6 +97,7 @@ def parse_event(ev: dict, coin: str, family: str) -> list[Contract]:
     return out
 
 
+SEARCH_PAGES = 4
 FIRST_MULT = 2.0      # a "which first" side pays 1 (own level first), 0.5 (neither by the deadline) or 0
 
 
@@ -166,11 +167,15 @@ def discover(http: Http, coin: str, name: str) -> list[Contract]:
     """All open one-touch contracts of a coin, found through the public search."""
     stubs = []
     for q in (f"what price will {name} hit", f"when will {name} hit", f"will {name} hit first"):
-        d = http.get(f"{GAMMA}/public-search",
-                     params={"q": q, "events_status": "active", "limit_per_type": 50})
-        if (d.get("pagination") or {}).get("hasMore"):     # 2-12 events today: more would be cut silently
-            log.warning("polymarket search %r: more than %d events, the rest is not read", q, 50)
-        stubs += [s for s in d.get("events") or [] if s.get("slug") not in {x.get("slug") for x in stubs}]
+        for page in range(1, SEARCH_PAGES + 1):   # best first: read on while a page has the coin's bets
+            params = {"q": q, "events_status": "active", "limit_per_type": 50}
+            d = http.get(f"{GAMMA}/public-search", params=params | ({"page": page} if page > 1 else {}))
+            got = d.get("events") or []
+            stubs += [s for s in got if s.get("slug") not in {x.get("slug") for x in stubs}]
+            slugs = [s.get("slug", "") for s in got]
+            ours = any(first_slug(x, name) or family_of(x, name) for x in slugs)
+            if not ours or not (d.get("pagination") or {}).get("hasMore"):
+                break
     out = []
     for stub in stubs:
         if first_slug(stub.get("slug", ""), name):

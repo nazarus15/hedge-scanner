@@ -236,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--strike", type=float, required=True)
     c.add_argument("--level", type=float, required=True, help="barrier H")
     c.add_argument("--premium", type=float, required=True, help="option price $ per coin")
-    c.add_argument("--qty", type=float, help="option coins (default Q* = N / cover)")
+    c.add_argument("--qty", type=float, help="option coins (default N / cover, before the sale cost)")
     c.add_argument("--opt-fee", type=float, help="total option buy fee $")
     c.add_argument("--sell-fee", type=float, help="option sell fee $ at the touch")
     c.add_argument("--haircut", type=float, default=Filters.touch_exit_haircut)

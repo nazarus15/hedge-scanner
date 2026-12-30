@@ -22,12 +22,13 @@ STRATEGY = "ladder"
 SLACK_S = 3600.0    # window bounds may differ by an hour of listing/close conventions
 
 
-def easier(a: Contract, b: Contract) -> bool:
+def easier(a: Contract, b: Contract, now: datetime | None = None) -> bool:
     same = (a.coin, a.kind, a.venue, a.source) == (b.coin, b.kind, b.venue, b.source)
     if a.market_id == b.market_id or not same:
         return False
     lvl = a.level <= b.level if a.kind == TOUCH_UP else a.level >= b.level
-    return (lvl and (a.window_start - b.window_start).total_seconds() <= SLACK_S
+    since = max(b.window_start, now) if now else b.window_start    # both open: whichever was first
+    return (lvl and (a.window_start - since).total_seconds() <= SLACK_S
             and (b.window_end - a.window_end).total_seconds() <= 0)
 
 
@@ -39,21 +40,22 @@ def rung(x: Contract, y: Contract) -> str:
     return f"{arrow}{x.level:,.6g} {start}до {x.window_end:%d.%m}"
 
 
-def pairs(contracts: list[Contract], min_edge: float = 0.0) -> list[tuple[Contract, Contract]]:
+def pairs(contracts: list[Contract], min_edge: float = 0.0,
+          now: datetime | None = None) -> list[tuple[Contract, Contract]]:
     """(A, B) with A easier than B and YES_ask(A) < YES_bid(B) - min_edge at the quotes."""
     out = []
     for a in contracts:
         if not a.yes_ask:
             continue
         for b in contracts:
-            if b.yes_bid and a.yes_ask < b.yes_bid - min_edge and easier(a, b):
+            if b.yes_bid and a.yes_ask < b.yes_bid - min_edge and easier(a, b, now):
                 out.append((a, b))
     return out
 
 
 def ladder(contracts: list[Contract], venues, cfg: Config, now: datetime) -> list[Opportunity]:
     out = []
-    for a, b in pairs(contracts):
+    for a, b in pairs(contracts, now=now):
         if (a.window_start - max(b.window_start, now)).total_seconds() > 60.0:
             continue    # A's window opens later: a touch before it pays B's YES (our NO loses) but not A's
         try:

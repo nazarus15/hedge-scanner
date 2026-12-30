@@ -598,6 +598,14 @@ def _near_rows(opps: list[dict]) -> str:
             f"{rows}</table></div>")
 
 
+def _gap(hours: float) -> str:
+    return f"{hours:.0f} год" if hours < 48 else f"{hours / 24:.1f} дн"
+
+
+def _yearly(g: dict) -> str:
+    return f" <small>{g['result'] / g['capital'] * 365 / g['days']:.0%}/рік</small>" if g.get("days") else ""
+
+
 def _almost(rows: list[dict]) -> str:
     body = "".join(
         f"<tr><td class=l><a href='{escape(safe_url(g['url']) or '#', quote=True)}' target=_blank>{escape(g['coin'])} "
@@ -605,11 +613,14 @@ def _almost(rows: list[dict]) -> str:
         f"</small></td><td>{g['no']:.3f}</td><td class=l>{escape(g['opt'])} <small>{_v(g['opt_venue'])} · "
         f"${g['ask']:,.2f}</small></td><td>${g['capital']:,.0f}</td>"
         f"<td class={_cls(g['quiet'])}>{_money(g['quiet'])}</td><td class={_cls(g['touched'])}>{_money(g['touched'])}</td>"
-        f"<td class=warn>{g['gap_h']:.0f} год · {g['prob']:.1%}</td>"
-        f"<td class={_cls(g['result'])}><b>{_money(g['result'])}</b></td></tr>" for g in rows)
-    return ("<p class=muted>Опціон закінчується раніше за ставку. Якщо ціна торкнеться рівня в цей проміжок, можна "
-            "втратити майже весь капітал. Тому це не угоди: у канал і симуляцію вони не потрапляють. «З ризиком» — "
-            "гірша з двох гілок мінус середня втрата за цей проміжок.</p>"
+        f"<td class=warn>{_gap(g['gap_h'])} · {g['prob']:.1%}</td>"
+        f"<td class={_cls(g['result'])}><b>{_money(g['result'])}</b>{_yearly(g)}</td></tr>" for g in rows)
+    return ("<p class=muted><b>Прибуток не гарантований.</b> Опціон закінчується раніше за ставку. Якщо ціна вперше "
+            "торкнеться рівня в цей проміжок, можна втратити майже весь капітал. Тому це не угоди: у канал і "
+            "симуляцію вони не потрапляють. «Без захисту» — скільки триває проміжок і приблизний шанс торкання саме в "
+            "ньому (модель ×3, для кількох днів не менше 0.5%). «З ризиком» — гірша з двох гілок мінус середня втрата "
+            "за цей проміжок. Якщо в день закінчення опціону до рівня лишилось менше 20%, безпечніше продати й "
+            "ставку.</p>"
             "<div class=tbl><table><tr><th class=l>Ставка</th><th>NO</th><th class=l>Опціон</th><th>Капітал</th>"
             "<th>Не торкн.</th><th>Торкн.</th><th>Без захисту</th><th>З ризиком</th></tr>" + body + "</table></div>")
 

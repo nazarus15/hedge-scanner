@@ -20,6 +20,7 @@ from .pricing import (
     cost_of,
     cover,
     implied_touch_vol,
+    net_cover,
     option_sell_fee,
     recovery_level,
     round_qty,
@@ -250,6 +251,11 @@ def candidates(c: Contract, options: list[OptionQuote], f: Filters,
 
 # ---------- pricing one pair ----------
 
+def net_cover_of(c: Contract, o: OptionQuote, f: Filters) -> float:
+    cov = cover(o.opt_type, o.strike, c.level)
+    return net_cover(cov, f.touch_exit_haircut, option_sell_fee(o.fee_rate, o.fee_cap, cov, c.level, 1.0))
+
+
 def _min_bet(c: Contract) -> float:
     return PM_MIN_SHARES if c.venue == "polymarket" else 1.0
 
@@ -276,6 +282,46 @@ def _sizes(c: Contract, o: OptionQuote, q_raw: float, cov: float) -> tuple[float
     return n, q, ""
 
 
+def _market_size(c: Contract, o: OptionQuote, na: list, oa: list, net: float, f: Filters,
+                 now: datetime) -> tuple[tuple[list, float, float] | None, str]:
+    """((walk steps, bet size, option size), "") of the market plan, or (None, why not).
+
+    Three sizes are tried: every level that itself earns the APR minimum (30.12: down to a zero edge the thin
+    tail spoiled the average and the whole deal was rejected), the next whole option lot after it, and every
+    level with any edge. The one that passes the filters with the most guaranteed dollars wins; if none
+    passes, the one with the most dollars (the page then shows how far it is)."""
+    days = max((c.window_end - now).total_seconds() / 86400.0, 1e-6)
+    prices = bet_fee_rate(c), opt_fee_rate(o), f.max_capital_usd
+    full = walk_books(na, oa, net, *prices)
+    if full.n <= 0:
+        return None, "no edge in the books"
+    part = walk_books(na, oa, net, *prices, return_needed(c, f, now))
+    lot = o.qty_step or o.min_qty
+    tries = [(full, full.q)]
+    if 0 < part.n < full.n:
+        tries.append((part, part.q))
+        if lot:
+            tries.append((full, (math.floor(part.q / lot + 1e-9) + 1) * lot))
+    best, why = None, ""
+    for w, raw in tries:
+        n, q, no = _sizes(c, o, raw, net)
+        if not n:
+            why = why or no
+            continue
+        cb, co = cost_of(na, n)[0], cost_of(oa, q)[0]
+        if math.isinf(cb) or math.isinf(co):
+            why = why or "book too thin after rounding"
+            continue
+        cap = cb + bet_fee_total(c, n, cb / n) + co
+        cap += fees.option_fee(co / q, o.index, q, o.fee_rate, o.fee_cap)
+        gain = min(n, q * net) - cap
+        ok = (cap >= f.min_capital_usd and gain >= f.min_profit_usd
+              and gain / cap * 365.0 / days >= apr_needed(days, f))
+        if best is None or (ok, gain) > best[0]:
+            best = ((ok, gain), (w.steps, n, q))
+    return (best[1], "") if best else (None, why)
+
+
 def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list[Level], spot: float,
                f: Filters, now: datetime, execution: str = "taker") -> tuple[Opportunity | None, str]:
     """Size and price one NO + option pair, then both branches and the risk extras.
@@ -285,7 +331,8 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
            is the volume offered at the best ask of each leg (a proxy of the flow that can fill a limit).
     """
     cov = cover(o.opt_type, o.strike, c.level)
-    if cov <= 0:
+    net = net_cover_of(c, o, f)            # sizes: N = Q x net, so both branches end equal
+    if cov <= 0 or net <= 0:
         return None, "no cover"
     na = [(x.price, x.size) for x in no_asks]
     oa = [(x.price, x.size) for x in opt_asks]
@@ -297,18 +344,18 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
             return None, "no leg suits a limit order (spreads too wide): market only"
         if ln is None or lo is None:
             return None, "no quote for a limit order"
-        unit = ln + bf(ln) + (lo + of(lo)) / cov
+        unit = ln + bf(ln) + (lo + of(lo)) / net
         if unit >= 1.0:
             return None, "no edge at limit prices"
         # size: what sellers show at the best ask (flow that can hit a limit / what a market order takes)
         flow_no = na[0][1] if na else 0.0
-        flow_opt = (oa[0][1] if oa else (o.ask_size or 0.0)) * cov
+        flow_opt = (oa[0][1] if oa else (o.ask_size or 0.0)) * net
         n_raw = min(flow_no, flow_opt, f.max_capital_usd / unit)
         if bet_lim:
             n_raw = min(n_raw, limit_cap(c, ln, f))
         if n_raw <= 0:
             return None, "no visible flow to fill a limit"
-        n, q, why = _sizes(c, o, n_raw / cov, cov)
+        n, q, why = _sizes(c, o, n_raw / net, net)
         if not n:
             return None, why
         if not opt_lim and q > (oa[0][1] if oa else (o.ask_size or 0.0)) + 1e-12:
@@ -323,17 +370,12 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
     else:
         if not na or not oa:
             return None, "empty book"
-        w = walk_books(na, oa, cov, bet_fee_rate(c), opt_fee_rate(o), f.max_capital_usd)
-        if w.n <= 0:
-            return None, "no edge in the books"
-        steps = w.steps
-        n, q, why = _sizes(c, o, w.q, cov)
-        if not n:
+        plan, why = _market_size(c, o, na, oa, net, f, now)
+        if plan is None:
             return None, why
+        steps, n, q = plan
         cost_bet, worst_no = cost_of(na, n)
         cost_opt, worst_opt = cost_of(oa, q)
-        if math.isinf(cost_bet) or math.isinf(cost_opt):
-            return None, "book too thin after rounding"
         fee_bet = bet_fee_total(c, n, cost_bet / n)
         fee_opt = fees.option_fee(cost_opt / q, o.index, q, o.fee_rate, o.fee_cap)
     sell_fee = option_sell_fee(o.fee_rate, o.fee_cap, cov, c.level, q)
@@ -389,8 +431,8 @@ def price_pair(c: Contract, o: OptionQuote, no_asks: list[Level], opt_asks: list
     if timed:
         notes.append(f"при торканні опціон продається з часовою вартістю: ≥ ${exit_v:,.2f}/монета "
                      f"(внутрішня ${cov:,.2f}; IV ×{f.exit_iv_factor:g}, час після дедлайну, − пів-спреду)")
-    if q * cov > n * 1.02:
-        notes.append(f"перехедж: мін. лот опціону {o.min_qty:g} покриває {q * cov:,.0f} контрактів, "
+    if q * net > n * 1.02:
+        notes.append(f"перехедж: мін. лот опціону {o.min_qty:g} покриває {q * net:,.0f} контрактів, "
                      f"ставка — {n:,.0f}; зайва премія врахована в капіталі")
     if c.venue == "polymarket":
         notes.append("PM рахує вік свічки Binance 1m: торкання може бути шпилькою, опціон продавати одразу")
@@ -430,6 +472,8 @@ def pick_execution(mk: Opportunity | None, tk: Opportunity | None, f: Filters) -
             tk.notes.insert(0, f"лімітка навряд чи виконається (дала б ${mk.min_profit:,.2f}) — обидві "
                                "ноги маркетом")
             return tk
+        if passes(mk, f) is not None and tk.min_profit > max(mk.min_profit, 0.0):
+            return tk        # neither passes: show the one that earns more (30.12: a -$2.60 limit hid +$87)
     return mk
 
 
@@ -471,30 +515,29 @@ def alternatives_of(best: Opportunity, others: list[Opportunity]) -> list[dict]:
 
 def combine(c: Contract, books: list[tuple[OptionQuote, list[Level]]], no_asks: list[Level],
             f: Filters, now: datetime) -> dict | None:
-    """Take every profitable level of every candidate option for this bet (estimate before lot rounding).
+    """Take every level that earns the APR minimum, of every candidate option (estimate before lot rounding).
 
     Returned only when it uses more than one option, i.e. adds depth beyond the single best option."""
-    opts = [(o.key, cover(o.opt_type, o.strike, c.level), [(x.price, x.size) for x in asks],
+    opts = [(o.key, net_cover_of(c, o, f), [(x.price, x.size) for x in asks],
              opt_fee_rate(o)) for o, asks in books]
-    w = walk_pool([(x.price, x.size) for x in no_asks], opts, bet_fee_rate(c), f.max_capital_usd)
+    w = walk_pool([(x.price, x.size) for x in no_asks], opts, bet_fee_rate(c), f.max_capital_usd,
+                  return_needed(c, f, now))
     used = [o for o, _ in books if w.q.get(o.key, 0) > 0]
     if w.n <= 0 or len(used) < 2:
         return None
     fee_bet = bet_fee_total(c, w.n, w.cost_bet / w.n)
-    legs, cost_opt, fee_opt, payout, sell = [], 0.0, 0.0, 0.0, 0.0
+    legs, cost_opt, fee_opt, payout = [], 0.0, 0.0, 0.0
     for o in used:
         q, cost = w.q[o.key], w.cost_opt[o.key]
-        cov = cover(o.opt_type, o.strike, c.level)
         fo = fees.option_fee(cost / q, o.index, q, o.fee_rate, o.fee_cap)
         cost_opt += cost
         fee_opt += fo
-        payout += q * cov
-        sell += option_sell_fee(o.fee_rate, o.fee_cap, cov, c.level, q)
+        payout += q * net_cover_of(c, o, f)
         legs.append({"venue": o.venue, "instrument": o.instrument, "q": q, "cost": cost, "fee": fo,
                      "expiry": o.expiry.isoformat()})
     capital = w.cost_bet + fee_bet + cost_opt + fee_opt
     a = w.n - capital
-    b = payout * (1.0 - f.touch_exit_haircut) - sell - capital
+    b = payout - capital
     days = max((c.window_end - now).total_seconds() / 86400.0, 1e-6)
     mn = min(a, b)
     return {"n": w.n, "cost_bet": w.cost_bet, "fee_bet": fee_bet, "capital": capital, "a": a, "b": b,
@@ -506,6 +549,16 @@ def combine(c: Contract, books: list[tuple[OptionQuote, list[Level]]], no_asks: 
 LONG_DAYS = 60.0         # from here on a bet is "long": its own, lower APR minimum
 
 
+def apr_needed(days: float, f: Filters) -> float:
+    return min(f.min_apr, f.min_apr_long) if days >= LONG_DAYS else f.min_apr
+
+
+def return_needed(c: Contract, f: Filters, now: datetime) -> float:
+    """The APR minimum as a return over the bet's remaining life."""
+    days = max((c.window_end - now).total_seconds() / 86400.0, 1e-6)
+    return apr_needed(days, f) * days / 365.0
+
+
 def passes(opp: Opportunity, f: Filters) -> str | None:
     if opp.capital < f.min_capital_usd:
         return f"капітал менший за ${f.min_capital_usd:,.0f}"
@@ -513,7 +566,7 @@ def passes(opp: Opportunity, f: Filters) -> str | None:
         return f"прибуток менший за ${f.min_profit_usd:,.0f}"
     if opp.capital > 0 and opp.min_profit / opp.capital < f.min_profit_frac:
         return f"прибуток менший за {f.min_profit_frac:.1%} капіталу"
-    need = min(f.min_apr, f.min_apr_long) if opp.days >= LONG_DAYS else f.min_apr
+    need = apr_needed(opp.days, f)
     if opp.apr < need:
         return f"APR менший за {need:.0%}"
     return None

@@ -3,8 +3,10 @@
 Down barrier H, put strike K > H (up barrier: call, K < H); cover = |K - H| = option intrinsic value at H.
   A (not touched) = N - cost_NO - fee_NO - cost_opt - fee_opt                  (option expires worthless)
   B (touched)     = Q * cover * (1 - haircut) - sell_fee - cost_NO - fee_NO - cost_opt - fee_opt
-Best size: Q* = N / cover (A = B). The hedge exists iff the option costs less per $1 of cover than YES:
-  (P + fee) / cover < 1 - NO_ask - fee_NO.
+Best size: N* = Q * net_cover (A = B), net_cover = cover * (1 - haircut) - sell fee per coin: what one option
+really brings at the touch. (Until 30.12.2026 N = Q * cover: B was short by the haircut, ~1 % of the payout,
+which is most of the edge of a far barrier with NO at 0.95+.) The hedge exists iff
+  (P + fee) / net_cover < 1 - NO_ask - fee_NO.
 Pure functions, stdlib only.
 """
 
@@ -23,6 +25,11 @@ def norm_cdf(x: float) -> float:
 def cover(opt_type: str, strike: float, level: float) -> float:
     """Intrinsic value per coin unit of the option with the price exactly at the barrier (0: wrong side)."""
     return max(strike - level, 0.0) if opt_type == "put" else max(level - strike, 0.0)
+
+
+def net_cover(cov: float, haircut: float, sell_fee_per_unit: float) -> float:
+    """Cash one coin of the option brings at the touch in the worst accepted sale (no time value counted)."""
+    return max(cov * (1.0 - haircut) - sell_fee_per_unit, 0.0)
 
 
 def touch_prob(spot: float, level: float, years: float, vol: float) -> float:
@@ -82,11 +89,13 @@ class Walk:
 
 
 def walk_books(no_asks: list[tuple[float, float]], opt_asks: list[tuple[float, float]], cov: float,
-               bet_fee_per_contract, opt_fee_per_unit, max_capital: float) -> Walk:
+               bet_fee_per_contract, opt_fee_per_unit, max_capital: float,
+               min_return: float = 0.0) -> Walk:
     """Buy NO and options in the ratio Q = N / cov while the marginal pair still has an edge.
 
     no_asks: [(price $/contract, contracts)], opt_asks: [(price $/coin, coin units)], best first.
-    bet_fee_per_contract(price) and opt_fee_per_unit(price) give marginal fees. Stops at max_capital.
+    bet_fee_per_contract(price) and opt_fee_per_unit(price) give marginal fees. Stops at max_capital
+    and where a further pair returns less than min_return of its own cost.
     """
     w = Walk()
     i = j = 0
@@ -95,10 +104,10 @@ def walk_books(no_asks: list[tuple[float, float]], opt_asks: list[tuple[float, f
     while i < len(no_asks) and j < len(opt_asks) and cov > 0:
         p_no, p_opt = no_asks[i][0], opt_asks[j][0]
         edge = (1.0 - p_no - bet_fee_per_contract(p_no)) - (p_opt + opt_fee_per_unit(p_opt)) / cov
-        if edge <= 0:
+        unit_capital = 1.0 - edge
+        if edge <= 0 or edge < min_return * unit_capital:
             break
         dn = min(no_left, opt_left * cov)
-        unit_capital = p_no + bet_fee_per_contract(p_no) + (p_opt + opt_fee_per_unit(p_opt)) / cov
         room = max_capital - (w.cost_bet + w.cost_opt)
         if room <= 0:
             break
@@ -134,7 +143,7 @@ class PoolWalk:
 
 
 def walk_pool(no_asks: list[tuple[float, float]], options: list[tuple], bet_fee_per_contract,
-              max_capital: float) -> PoolWalk:
+              max_capital: float, min_return: float = 0.0) -> PoolWalk:
     """All profitable levels of all candidate options for one bet.
 
     options: [(id, cover, [(price $/coin, coin units)], opt_fee_per_unit)]. Option levels are pooled and
@@ -157,7 +166,7 @@ def walk_pool(no_asks: list[tuple[float, float]], options: list[tuple], bet_fee_
         p_no = no_asks[i][0]
         unit, oid, cov, p_opt, _ = pool[j]
         edge = 1.0 - p_no - bet_fee_per_contract(p_no) - unit
-        if edge <= 0:
+        if edge <= 0 or edge < min_return * (1.0 - edge):
             break
         room = max_capital - (w.cost_bet + sum(w.cost_opt.values()))
         if room <= 0:

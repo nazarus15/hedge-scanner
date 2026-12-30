@@ -31,17 +31,22 @@ def family_of(series: str) -> str:
 
 # one-touch wording in the rules; price-at-a-moment markets (KXBTCD "... at 5 PM") have none of these
 TOUCH_WORDS = ("starting", "after issuance", "is ever above", "is ever below")
+# "If the price of Dogecoin is above 0.99999999 before Jan 1, 2027": a touch only if it starts with the price
+# itself (not "the simple average ... before 5 PM") and the secondary rules read ANY sixty-second period
+BY_DATE = re.compile(r"if the (?:spot )?price of [a-z]+(?: in u\.s\. dollars)? is (?:above|below) "
+                     r"\$?[\d,.]*\d (?:by|before) [a-z]{3,9} \d")
 
 
-def one_touch_rules(text: str) -> bool:
-    t = (text or "").lower()
-    return any(w in t for w in TOUCH_WORDS)
+def one_touch_rules(text: str, secondary: str = "") -> bool:
+    t = (text or "").strip().lower()
+    return any(w in t for w in TOUCH_WORDS) or bool(
+        BY_DATE.match(t) and "any sixty second period" in (secondary or "").lower())
 
 
 def series_candidates(series: list[dict], coin: str) -> list[str]:
     """Crypto series of a coin whose ticker looks like a barrier series (MAX/MIN/PRICE/HIT/ABOVE...BY);
     markets are kept only if their rules read as one-touch (`discover(..., check_rules=True)`)."""
-    pat = re.compile(rf"^KX{coin}((MAX|MIN|PRICE|HIT|ABOVE)[A-Z0-9]*|\d+VS\d+)$")
+    pat = re.compile(rf"^KX{coin}((MAX|MIN|PRICE|HIT|ABOVE)[A-Z0-9]*|\d+VS\d+|20\d\d\d{{2,}})$")
     return sorted({s["ticker"] for s in series if pat.match(s.get("ticker", ""))})
 
 
@@ -139,7 +144,8 @@ def discover(http: Http, coin: str, series_list: list[str], extra: list[str] = (
             if versus:
                 out += [c for c in [parse_versus(m, coin, s)] if c]
                 continue
-            if s not in series_list and not one_touch_rules(m.get("rules_primary", "")):
+            if s not in series_list and not one_touch_rules(
+                    m.get("rules_primary", ""), m.get("rules_secondary", "")):
                 continue
             c = parse_market(m, coin, s)
             if c:

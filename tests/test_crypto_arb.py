@@ -1,6 +1,7 @@
 """crypto_arb: math control numbers, collectors on live-captured fixtures, engine, cross, storage, paper."""
 
 import json
+import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +20,7 @@ from crypto_arb.engine import (
     is_long,
     limit_price,
     max_gap_days,
+    net_cover_of,
     option_matches,
     option_sane,
     passes,
@@ -33,6 +35,7 @@ from crypto_arb.engine import (
 )
 from crypto_arb.execution import PaperExecutor, plan_of
 from crypto_arb.export import _book, render, suspicious
+from crypto_arb.ladder import easier
 from crypto_arb.models import (
     SRC_BINANCE_1M,
     SRC_CF_TRIMMED,
@@ -250,15 +253,19 @@ def test_price_pair_matches_hand_calc():
     c, o = contract(), option()
     opp, why = price_pair(c, o, [Level(0.87, 20000)], [Level(900.0, 50)], 60000.0, F0, NOW)
     assert why == "ok"
-    # walk fills until the option book or the NO book ends: NO 20000 needs 2.0 options -> q = 2.0, n = 20000
-    assert opp.option_qty == pytest.approx(2.0)
-    assert opp.n_contracts == pytest.approx(20000)
-    fee_bet = fees.polymarket_fee(20000, 0.87, 0.0)         # fee_rate 0 in this contract
-    fee_opt = fees.option_fee(900, 70000, 2.0, 0.0003, 0.125)
-    cap = 20000 * 0.87 + fee_bet + 1800 + fee_opt
+    # N = Q x what one option brings at the touch: 10000 (F0: no haircut) - sale fee 0.0003 x 55000 = 9983.5
+    # (until 30.12.2026: x 10000, and the touched branch was short by the sale cost).
+    # NO 20000 needs 2.0033 options, lots of 0.1 -> q = 2.0, n = 2.0 x 9983.5
+    q, n = 2.0, 2.0 * 9983.5
+    assert opp.option_qty == pytest.approx(q)
+    assert opp.n_contracts == pytest.approx(n, abs=0.02)
+    n = opp.n_contracts
+    fee_bet = fees.polymarket_fee(n, 0.87, 0.0)             # fee_rate 0 in this contract
+    fee_opt = fees.option_fee(900, 70000, q, 0.0003, 0.125)
+    cap = n * 0.87 + fee_bet + q * 900 + fee_opt
     assert opp.capital == pytest.approx(cap)
-    assert opp.profit_not_touched == pytest.approx(20000 - cap)
-    sell = fees.option_fee(10000, 55000, 2.0, 0.0003, 0.125)
+    assert opp.profit_not_touched == pytest.approx(n - cap)
+    sell = fees.option_fee(10000, 55000, q, 0.0003, 0.125)
     assert opp.profit_touched == pytest.approx(2.0 * 10000 - sell - cap)
     assert opp.uncovered_days == 0 and opp.uncovered_loss == 0
     assert [leg.outcome for leg in opp.legs] == ["NO", "put"]
@@ -551,9 +558,10 @@ def test_maker_pricing_uses_limits_and_maker_fees():
     assert why == "ok" and opp.execution == "maker"
     assert opp.legs[0].limit_price == pytest.approx(0.86)
     assert opp.cost_option / opp.option_qty == pytest.approx(855.0)
-    # size = flow at the best asks: min(3000 NO, 0.2 coin x 10000 cover) = 2000 NO, q = 0.2
-    assert opp.n_contracts == 2000 and opp.option_qty == pytest.approx(0.2)
-    assert opp.fee_bet == fees.kalshi_fee(2000, 0.86, fees.KALSHI_MAKER_K)
+    # size = flow at the best asks: min(3000 NO, 0.2 coin x what it brings at the touch)
+    n = math.floor(0.2 * net_cover_of(c, o, FL))
+    assert opp.n_contracts == n and 1960 < n < 2000 and opp.option_qty == pytest.approx(0.2)
+    assert opp.fee_bet == fees.kalshi_fee(n, 0.86, fees.KALSHI_MAKER_K)
     tk, _ = price_pair(c, o, [Level(0.87, 3000)], [Level(900.0, 0.2)], 60000.0, FL, NOW, "taker")
     assert opp.min_profit > tk.min_profit                              # limits are cheaper than market
 
@@ -842,7 +850,8 @@ def test_market_beats_a_limit_that_will_hardly_fill():
 
 def test_pair_dropped_only_by_the_full_cover_rule_is_explained():
     """29.12: a signal from elsewhere (Kalshi NO .95 to 09.01 04:59, call expiring 08.01 08:00, "+$92 either
-    way") was missing without a word. Now it is priced and listed; with the gap it loses."""
+    way") was missing without a word. Now it is priced and listed. Sized for the haircut (30.12) it
+    keeps a few dollars after the average loss of the gap, but a touch in the gap still takes it all."""
     now = datetime(2026, 12, 29, 11, 41, tzinfo=UTC)
     c = replace(contract(venue="kalshi", yes_bid=0.05, yes_ask=0.06), kind=TOUCH_UP, level=60000.0,
                 window_end=datetime(2027, 1, 9, 4, 59, tzinfo=UTC))
@@ -857,7 +866,8 @@ def test_pair_dropped_only_by_the_full_cover_rule_is_explained():
     v = SimpleNamespace(book=lambda _c: ([Level(0.95, 12000)], [Level(0.06, 4000)]),
                         opt_asks=lambda _o: [Level(140.0, 2.6)])
     (row,) = gapwatch.price([(e, c, o, 48253.0)], v, f, now)
-    assert row["quiet"] > 0 > row["result"] and round(row["gap_h"]) == 21
+    assert min(row["quiet"], row["touched"]) > row["result"] and row["result"] < f.min_profit_usd
+    assert row["prob"] > 0 and round(row["gap_h"]) == 21
     page = export._almost([row])
     assert "BTC ↑60,000" in page and "21 год" in page
 
@@ -1325,3 +1335,92 @@ def test_sim_plan_totals_skip_non_arbitrage_worst_case():
                      row(3, "mirror_hedge", -40.0, "open")])
     assert s["plan_closed"] == 7.0 and s["plan_open"] == 0.0
     assert s["by"]["futures_hedge"]["plan"] == 0.0
+
+
+def test_deep_thin_levels_do_not_spoil_a_long_deal():
+    """30.12: Kalshi BTC up 130,000, 162 days: $11k at 5 % a year was rejected because the walk went on to a
+    zero edge and the whole $15k earned 1.6 %. Now a level is taken only if it earns the minimum itself."""
+    f = Filters(min_apr_long=0.05)
+    c = replace(contract(venue="kalshi", yes_bid=0.04, yes_ask=0.06, days=162), kind=TOUCH_UP, level=130000.0)
+    o = replace(option(strike=100000, ask=300.0, bid=290.0, days=177), opt_type="call", index=48400.0,
+                settlement="linear", mark_iv=None, qty_step=0.01, min_qty=0.01)
+    no = [Level(0.95, 9000), Level(0.985, 40000)]
+    opp, _ = price_pair(c, o, no, [Level(300.0, 50)], 48400.0, f, NOW)
+    assert passes(opp, f) is None
+    assert opp.n_contracts < 9300 and abs(opp.profit_not_touched - opp.profit_touched) < 5    # A = B
+    greedy, _ = price_pair(c, o, no, [Level(300.0, 50)], 48400.0, replace(f, min_apr_long=0.0), NOW)
+    assert greedy.n_contracts > 10000 and passes(greedy, f).startswith("APR")
+    # a tiny good level before a deep poor one: the poor size is shown, not $1 on 40 contracts
+    tiny, _ = price_pair(c, o, [Level(0.94, 40), Level(0.985, 40000)], [Level(300.0, 50)], 48400.0, f, NOW)
+    assert tiny.capital > 1000 and tiny.min_profit > 5
+    # coarse option lots: the next whole lot is tried too
+    lots, _ = price_pair(c, replace(o, qty_step=0.1, min_qty=0.1), [Level(0.94, 1500), Level(0.955, 40000)],
+                         [Level(300.0, 50)], 48400.0, f, NOW)
+    assert lots.option_qty >= 0.1 and passes(lots, f) is None
+    # nothing reaches the minimum: still priced, so the page can show how far it is
+    poor, _ = price_pair(c, o, [Level(0.985, 40000)], [Level(300.0, 50)], 48400.0, f, NOW)
+    assert poor.min_profit > 0 and passes(poor, f).startswith("APR")
+
+
+def test_losing_limit_plan_does_not_hide_a_paying_market_plan():
+    """30.12: with both plans under the minimum the limit one was always kept, so -$2.60 hid +$87."""
+    f = Filters()
+    mk, tk = _opp(), _opp()
+    for o, p in ((mk, -2.6), (tk, 87.0)):
+        o.days, o.profit_not_touched, o.profit_touched, o.cost_bet = 162.0, p, p, 14000.0
+    mk.execution = "maker"
+    assert passes(tk, f) and passes(mk, f)
+    assert pick_execution(mk, tk, f) is tk
+    mk.profit_not_touched = mk.profit_touched = 90.0
+    assert pick_execution(mk, tk, f) is mk
+
+
+def test_week_long_gap_is_listed_with_its_risk():
+    """Quarterly bets end 6 days after the quarterly options: shown with the chance of a touch in the gap."""
+    f = Filters()
+    c = replace(contract(venue="polymarket", yes_bid=0.13, yes_ask=0.15, days=182),
+                kind=TOUCH_UP, level=100000.0)
+    o = replace(option(strike=80000, ask=800.0, bid=780.0, days=176), opt_type="call", index=48400.0,
+                settlement="linear", mark_iv=0.54)
+    assert not candidates(c, [o], f, now=NOW)
+    found = [(e, c, x, 48400.0) for e, x in gapwatch.find(c, [o], f, NOW)]
+    v = SimpleNamespace(book=lambda _c: ([Level(0.87, 3000)], [Level(0.15, 100)]),
+                        opt_asks=lambda _o: [Level(800.0, 9)])
+    (row,) = gapwatch.price(found, v, f, NOW)
+    assert row["prob"] >= gapwatch.MIN_LONG_PROB and 0 < row["result"] < min(row["quiet"], row["touched"])
+    page = export._almost([row])
+    assert "6.0 дн" in page and "не гарантований" in page and "/рік" in page
+    short = replace(c, window_end=NOW + timedelta(days=30))       # a week of a month is a lot
+    assert not gapwatch.find(short, [replace(o, expiry=NOW + timedelta(days=24))], f, NOW)
+
+
+def test_kalshi_price_by_a_date_is_a_touch_only_with_any_minute_rules():
+    p = "If the price of Bitcoin is above 149999.99 by Dec 31, 2026 at 11:59PM ET, then it resolves to Yes."
+    s = "settled by taking an average of CF Benchmarks' BRTI in any sixty second period, excluding the top"
+    assert kalshi.one_touch_rules(p, s) and not kalshi.one_touch_rules(p)
+    assert not kalshi.one_touch_rules("If the average of the price of BTC is above 9 before Jan 2, 2027", s)
+    names = [{"ticker": t} for t in ("KXBTC2027200", "KXBTC", "KXBTCD27", "KXBTCY")]
+    assert kalshi.series_candidates(names, "BTC") == ["KXBTC2027200"]
+
+
+def test_polymarket_search_reads_on_while_pages_have_the_coins_bets():
+    asked = []
+
+    class H:
+        def get(self, url, params):
+            if url.endswith("/events"):
+                return []
+            asked.append((params["q"], params.get("page", 1)))
+            hit = params["q"].startswith("what") and params.get("page", 1) < 3
+            slug = f"what-price-will-ethereum-hit-in-may-202{params.get('page', 1)}" if hit else "other"
+            return {"events": [{"slug": slug}], "pagination": {"hasMore": True}}
+    polymarket.discover(H(), "ETH", "ethereum")
+    assert [p for q, p in asked if q.startswith("what")] == [1, 2, 3]
+    assert [p for q, p in asked if q.startswith("when")] == [1]
+
+
+def test_ladder_compares_windows_that_are_both_open():
+    a, b = contract(), contract()
+    a = replace(a, market_id="a", window_start=NOW - timedelta(days=1))
+    b = replace(b, market_id="b", window_start=NOW - timedelta(days=30))
+    assert not easier(a, b) and easier(a, b, NOW)
