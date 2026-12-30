@@ -26,7 +26,8 @@ LONG_GAP_DAYS = 7.0      # for bets that live ten times longer (MIN_COVER)
 FAT_TAIL = 3.0
 MIN_LONG_PROB = 0.005
 MIN_COVER = 0.90         # the option lives for at least this share of the bet's remaining time
-TOP = 14                 # order books are read for this many pairs a scan
+PER_BET = 2
+TOP = 24                 # order books are read for this many pairs a scan
 
 
 def find(c: Contract, options: list[OptionQuote], f: Filters,
@@ -50,7 +51,14 @@ def price(found: list[tuple[float, Contract, OptionQuote, float]], venues, f: Fi
           now: datetime) -> list[dict]:
     """found: (edge, contract, option, spot). Rows for the page, the best result with the risk first."""
     out = []
-    for _, c, o, spot in sorted(found, key=lambda x: -x[0])[:TOP]:
+    seen: dict[str, int] = {}
+    pick = []
+    for row in sorted(found, key=lambda x: -x[0]):      # two options a bet: every bet gets its turn
+        k = row[1].key
+        if seen.setdefault(k, 0) < PER_BET:
+            seen[k] += 1
+            pick.append(row)
+    for _, c, o, spot in pick[:TOP]:
         try:
             no_book, yes_book = venues.book(c)
             c = sync_contract(c, no_book, yes_book)
